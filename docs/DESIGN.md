@@ -24,7 +24,7 @@ Non-goals (for now): splits / panes, sixel / images, ligatures, reflow on resize
             │  app/main_gui    Win32 window, D3D11, ImGui loop, key routing           │
             │  app/tabs        Tab table: Term + Pty per tab, lifecycle               │
             │  app/term_view   renders a Term, mouse selection, scroll, clipboard    │
-            │  app/newtab_ui   "+" / "▾" menu and New Tab dialog (shell × admin × dir)│
+            │  app/newtab_ui   "+" dropdown and New Tab dialog (shell × admin × dir)  │
             │  app/settings_ui default shell / dir, bookmarks, custom profiles, look  │
             │        │ feeds output              ▲ input bytes                        │
             │  term/  VT parser + screen + scrollback (pure, no Win32) ── tests       │
@@ -166,12 +166,13 @@ Env=PYTHONUTF8=1
 
 - Window: standard caption (DWM dark mode + caption color from the theme), no menu bar, title
   `<active tab title> - sane-term` (`Administrator: ` prefix when elevated). Top row = ImGui tab bar (drag to
-  reorder, middle-click / × closes, admin tabs tinted with the error color and labeled "Admin"), then `+` (new tab:
-  default shell + dir) and `▾` (new-tab menu) after the tabs, `⚙` (settings) at the right end. The rest is the
-  active tab's terminal.
-- New-tab menu: one submenu per profile and one per profile "(Admin)"; each submenu lists *Default directory*, the
-  bookmarks, *Browse…*. Plus *New tab…* (dialog: shell combo, Admin checkbox, directory combo / text + Browse) and
-  *Settings*.
+  reorder, middle-click / × closes, admin tabs tinted with the error color and labeled "Admin"), then `+` (new-tab
+  dropdown) after the tabs, `⚙` (settings) at the right end. The rest is the active tab's terminal.
+- The default shell / admin / directory are only used for the start-up tab and the new-tab hotkey (Ctrl+Shift+T);
+  `+` always asks which shell. Its dropdown: *Open in* combo on top (Default directory, the bookmarks, *Browse…*;
+  reset to the default each time it opens), then one row per profile — click the name to open it, its **Admin**
+  button to open it elevated. Plus *New tab…* (dialog: shell combo, Admin checkbox, directory combo / text + Browse),
+  *Settings…*, *Manage bookmarks…*.
 - Tab context menu: Duplicate, Restart, Rename, Bookmark current directory, Close.
 - Exit: when the process ends with code 0 the tab closes (`CloseOnExit=clean`), else it shows
   `[process exited with code N — Enter: restart, Esc: close]`. Closing the last tab closes the window.
@@ -208,7 +209,7 @@ Env=PYTHONUTF8=1
 - GUI dev flags: `--ini <file>` (use this config; `none` = defaults, nothing saved), `--type "<text>"` (sent to
   the first tab once it runs; `\r`, `\n`, `\e`, `\t` escapes), `--shot <file.png> [--after <ms>]` (PrintWindow of the
   app window only), `--exit-after <ms>`, `--profile <id> [--admin] [--dir <path>]` (initial tab instead of the
-  defaults; also the user-facing command line), `--open menu|dialog|settings|tabmenu` (opens the `▾` menu, the New
+  defaults; also the user-facing command line), `--open menu|dialog|settings|tabmenu` (opens the `+` dropdown, the New
   tab dialog, the settings or the active tab's context menu on the third frame, for screenshots). `--shot` /
   `--exit-after` runs show the window without activating it and ignore real mouse / keyboard input.
 

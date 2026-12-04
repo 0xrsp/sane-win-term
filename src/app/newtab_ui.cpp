@@ -31,53 +31,102 @@ static bool dir_exists(const char* expanded) {
 
 // ---- menu ----------------------------------------------------------------------------------------------
 
+// The "+" dropdown: a directory picker on top (default directory, bookmarks, Browse…), then one row per shell —
+// click the name to open it, or its "Admin" button to open it elevated. Resets to the default directory each time
+// it opens.
 namespace {
-struct BrowseTarget {
-    char profile_id[CFG_ID_MAX];
-    bool admin;
+enum : i32 { DIR_DEFAULT = -1, DIR_BROWSED = -2 };
+struct NewTabMenu {
+    i32 dir;                        // DIR_DEFAULT, DIR_BROWSED, or a bookmark index
+    char browsed[CFG_PATH_MAX];     // DIR_BROWSED
+    bool bookmark_ok[BOOKMARK_MAX]; // refreshed when the menu opens
 };
 }  // namespace
-static BrowseTarget s_browse;
-static bool s_bookmark_ok[BOOKMARK_MAX];     // refreshed when a profile submenu opens
-
-static void open_in(const Profile* p, bool admin, const char* dir) {
-    tabs_open(p, admin, dir);
-}
+static NewTabMenu s_menu;
 
 static void browse_done(void*, const char* path) {
-    if (const Profile* p = profiles_find(&g_profiles, s_browse.profile_id)) tabs_open(p, s_browse.admin, path);
+    str_copy(s_menu.browsed, sizeof(s_menu.browsed), path);
+    s_menu.dir = DIR_BROWSED;
+    app_wake();
 }
 
-static void directory_items(const Profile* p, bool admin) {
-    if (ImGui::IsWindowAppearing()) {
-        for (u32 i = 0; i < g_config.bookmark_count; ++i) {
-            char path[CFG_PATH_MAX];
-            config_resolve_dir(g_config.bookmarks[i].path, path, sizeof(path));
-            s_bookmark_ok[i] = dir_exists(path);
-        }
-    }
-    char def[CFG_PATH_MAX], tmp[CFG_PATH_MAX];
+// The chosen directory (unexpanded is fine: tabs_open resolves it). Empty = the default directory.
+static const char* menu_dir() {
+    if (s_menu.dir == DIR_BROWSED) return s_menu.browsed;
+    if (s_menu.dir >= 0 && (u32)s_menu.dir < g_config.bookmark_count) return g_config.bookmarks[s_menu.dir].path;
+    return "";
+}
+
+static void directory_combo() {
+    char def[CFG_PATH_MAX], tmp[CFG_PATH_MAX], preview[CFG_PATH_MAX + CFG_NAME_MAX];
     config_resolve_dir(g_config.default_dir, def, sizeof(def));
-    if (ImGui::MenuItem("Default directory", short_path(def, tmp, sizeof(tmp)))) open_in(p, admin, def);
+    if (s_menu.dir == DIR_BROWSED) {
+        str_copy(preview, sizeof(preview), short_path(s_menu.browsed, tmp, sizeof(tmp)));
+    } else if (s_menu.dir >= 0 && (u32)s_menu.dir < g_config.bookmark_count) {
+        char name[CFG_NAME_MAX];
+        snprintf(preview, sizeof(preview), "%s", bookmark_label(&g_config.bookmarks[s_menu.dir], name, sizeof(name)));
+    } else {
+        snprintf(preview, sizeof(preview), "Default (%s)", short_path(def, tmp, sizeof(tmp)));
+    }
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Open in");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (!ImGui::BeginCombo("##dir", preview, ImGuiComboFlags_HeightLarge)) return;
+    if (ImGui::Selectable("Default directory", s_menu.dir == DIR_DEFAULT)) s_menu.dir = DIR_DEFAULT;
+    ImGui::SameLine();
+    ImGui::TextDisabled("%s", short_path(def, tmp, sizeof(tmp)));
     if (g_config.bookmark_count) ImGui::Separator();
     for (u32 i = 0; i < g_config.bookmark_count; ++i) {
         const Bookmark* b = &g_config.bookmarks[i];
         char label[CFG_NAME_MAX + 16], name[CFG_NAME_MAX];
         snprintf(label, sizeof(label), "%s##bm%u", bookmark_label(b, name, sizeof(name)), i);
-        if (ImGui::MenuItem(label, short_path(b->path, tmp, sizeof(tmp)), false, s_bookmark_ok[i])) open_in(p, admin, b->path);
-        if (!s_bookmark_ok[i]) theme_help("This folder doesn't exist (or isn't reachable).");
+        ImGui::BeginDisabled(!s_menu.bookmark_ok[i]);
+        if (ImGui::Selectable(label, s_menu.dir == (i32)i)) s_menu.dir = (i32)i;
+        ImGui::EndDisabled();
+        if (!s_menu.bookmark_ok[i]) theme_help("This folder doesn't exist (or isn't reachable).");
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", short_path(b->path, tmp, sizeof(tmp)));
     }
     ImGui::Separator();
-    if (ImGui::MenuItem("Browse\xE2\x80\xA6")) {
-        str_copy(s_browse.profile_id, sizeof(s_browse.profile_id), p->id);
-        s_browse.admin = admin;
-        char title[CFG_NAME_MAX + 32];
-        snprintf(title, sizeof(title), "Open %s%s in", p->name, admin ? " (Admin)" : "");
-        app_pick_folder(title, def, browse_done, nullptr);
+    if (s_menu.dir == DIR_BROWSED) ImGui::Selectable(short_path(s_menu.browsed, tmp, sizeof(tmp)), true);
+    if (ImGui::Selectable("Browse\xE2\x80\xA6")) app_pick_folder("Open the new tab in", def, browse_done, nullptr);
+    ImGui::EndCombo();
+}
+
+// One shell row: the name (click = open) and, unless the app is already elevated, an "Admin" button at the right.
+static void shell_row(const Profile* p, bool show_admin) {
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const f32 x0 = ImGui::GetCursorPosX(), avail = ImGui::GetContentRegionAvail().x;
+    const f32 admin_w = ImGui::CalcTextSize("Admin").x + st.FramePadding.x * 2.0f;
+    char label[CFG_NAME_MAX + 16];
+    snprintf(label, sizeof(label), "%s##shell", p->name);
+    ImGui::PushStyleVar(ImGuiStyleVar_SelectableTextAlign, ImVec2(0.0f, 0.5f));     // level with the Admin button
+    if (ImGui::Selectable(label, false, ImGuiSelectableFlags_AllowOverlap, ImVec2(0.0f, ImGui::GetFrameHeight())))
+        tabs_open(p, false, menu_dir());
+    ImGui::PopStyleVar();
+    if (!show_admin) return;
+    ImGui::SameLine(x0 + avail - admin_w);
+    ImGui::PushStyleColor(ImGuiCol_Text, g_pal.error);
+    if (ImGui::Button("Admin")) {
+        tabs_open(p, true, menu_dir());
+        ImGui::CloseCurrentPopup();
     }
+    ImGui::PopStyleColor();
+    char tip[CFG_NAME_MAX + 48];
+    snprintf(tip, sizeof(tip), "Open %s as administrator (UAC prompt)", p->name);
+    theme_help(tip);
 }
 
 void newtab_menu_items() {
+    if (ImGui::IsWindowAppearing()) {
+        s_menu.dir = DIR_DEFAULT;
+        for (u32 i = 0; i < g_config.bookmark_count; ++i) {
+            char path[CFG_PATH_MAX];
+            config_resolve_dir(g_config.bookmarks[i].path, path, sizeof(path));
+            s_menu.bookmark_ok[i] = dir_exists(path);
+        }
+    }
     const bool elevated = pty_process_elevated();
     if (elevated) {
         ImGui::PushStyleColor(ImGuiCol_Text, g_pal.error);
@@ -85,23 +134,12 @@ void newtab_menu_items() {
         ImGui::PopStyleColor();
         ImGui::Separator();
     }
+    directory_combo();
+    ImGui::Separator();
     if (g_profiles.count == 0) ImGui::TextDisabled("No shells found");
     for (u32 i = 0; i < g_profiles.count; ++i) {
-        const Profile* p = &g_profiles.items[i];
         ImGui::PushID((int)i);
-        char label[CFG_NAME_MAX + 16];
-        snprintf(label, sizeof(label), "%s##n", p->name);
-        if (ImGui::BeginMenu(label)) {
-            directory_items(p, false);
-            ImGui::EndMenu();
-        }
-        if (!elevated) {
-            snprintf(label, sizeof(label), "%s (Admin)##a", p->name);
-            if (ImGui::BeginMenu(label)) {
-                directory_items(p, true);
-                ImGui::EndMenu();
-            }
-        }
+        shell_row(&g_profiles.items[i], !elevated);
         ImGui::PopID();
     }
     ImGui::Separator();

@@ -1,5 +1,5 @@
 // Tab bar (DESIGN.md §8): tabs in tabs.cpp order, admin tabs tinted, drag to reorder, × / middle-click close, a
-// context menu per tab, and the trailing "+" (default tab), "▾" (new-tab menu) and "⚙" (settings) buttons.
+// context menu per tab, and the trailing "+" (new-tab dropdown: pick the shell) and "⚙" (settings) buttons.
 //
 // The tab order lives in tabs.cpp. ImGui only keeps its own order for tabs it already knows, so it is overwritten
 // with ours every frame (before the tab bar lays out), and dragging is done here rather than by ImGui's Reorderable
@@ -30,7 +30,7 @@ struct TabBarState {
     u32 seen_active_id;         // active tab at the end of the last frame
     TabRect prev[TAB_MAX], cur[TAB_MAX];    // tab rects of the last / this frame (drag reorder, popup placement)
     u32 prev_count, cur_count;
-    ImVec2 menu_anchor;         // bottom-right of the "▾" button
+    ImVec2 menu_anchor;         // bottom-right of the "+" button
     f32 menu_left;              // its left edge
     bool open_menu, open_ctx, open_rename;
     u32 ctx_id, rename_id;      // Tab.id of the context menu / rename popup
@@ -234,11 +234,12 @@ static void newtab_menu() {
         s_bar.open_menu = false;
         ImGui::OpenPopup("##newtab_menu");
     }
-    // Opens below the "▾" button, extending away from the nearer window edge.
+    // Opens below the "+" button, extending away from the nearer window edge.
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     const bool right_half = s_bar.menu_anchor.x > vp->WorkPos.x + vp->WorkSize.x * 0.5f;
     ImGui::SetNextWindowPos(right_half ? s_bar.menu_anchor : ImVec2(s_bar.menu_left, s_bar.menu_anchor.y), ImGuiCond_Appearing,
                             ImVec2(right_half ? 1.0f : 0.0f, 0.0f));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(floorf(ImGui::GetFontSize() * 24.0f), 0.0f), ImVec2(FLT_MAX, FLT_MAX));
     if (ImGui::BeginPopup("##newtab_menu")) {
         newtab_menu_items();
         ImGui::EndPopup();
@@ -312,13 +313,12 @@ void tabbar_draw() {
         }
 
         char keys[32], tip[64];
-        if (ImGui::TabItemButton("+", ImGuiTabItemFlags_Trailing | ImGuiTabItemFlags_NoTooltip)) tabs_open_default();
-        snprintf(tip, sizeof(tip), "New tab (%s)", hotkey_name(ACMD_NEW_TAB, keys, sizeof(keys)));
-        theme_help(tip);
-        if (ImGui::TabItemButton("\xE2\x96\xBE", ImGuiTabItemFlags_Trailing | ImGuiTabItemFlags_NoTooltip)) s_bar.open_menu = true;
+        // "+" picks the shell; the default shell (startup tab) opens with the hotkey.
+        if (ImGui::TabItemButton("+", ImGuiTabItemFlags_Trailing | ImGuiTabItemFlags_NoTooltip)) s_bar.open_menu = true;
         s_bar.menu_anchor = ImVec2(ImGui::GetItemRectMax().x, ImGui::GetItemRectMax().y);
         s_bar.menu_left = ImGui::GetItemRectMin().x;
-        theme_help("Shell, administrator, directory\xE2\x80\xA6");
+        snprintf(tip, sizeof(tip), "New tab (%s: default shell)", hotkey_name(ACMD_NEW_TAB, keys, sizeof(keys)));
+        theme_help(tip);
         ImGui::EndTabBar();
 
         memcpy(s_bar.prev, s_bar.cur, sizeof(TabRect) * s_bar.cur_count);

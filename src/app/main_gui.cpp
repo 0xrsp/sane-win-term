@@ -526,13 +526,17 @@ static void draw_frame() {
     settings_ui_draw();
     newtab_dialog_draw();
 
-    // Dev: --open <what> on the third frame (the tab bar has its rects by then).
-    if (s_dev.open[0] && ++s_dev.frames == 3) {
+    // Dev: --open <what> once the start-up tab has settled (its shell title sets the tab width, which moves "+"):
+    // 1 s after start and at least the third frame (the tab bar has its rects by then).
+    static const f64 s_dev_t0 = timer_now();
+    if (s_dev.open[0] && ++s_dev.frames >= 3 && timer_now() - s_dev_t0 >= 1.0) {
         if (!strcmp(s_dev.open, "menu")) tabbar_open_newtab_menu();
         else if (!strcmp(s_dev.open, "dialog")) newtab_dialog_open();
         else if (!strcmp(s_dev.open, "settings")) settings_ui_open(SETTINGS_GENERAL);
         else if (!strcmp(s_dev.open, "tabmenu")) tabbar_open_context_menu();
         s_dev.open[0] = 0;
+    } else if (s_dev.open[0]) {
+        app_wake_in(0.05);      // the loop sleeps when idle
     }
 
     // Who gets the keyboard until the next frame: the terminal when the main window (or its tab strip) is focused,
