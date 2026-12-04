@@ -202,6 +202,8 @@ static void parse_general(Config* c, Span key, Span raw) {
         if (v.n) span_copy(c->theme, sizeof(c->theme), v);
     } else if (span_ieq(key, "CopyOnSelect")) {
         if (parse_bool(v, &b)) c->copy_on_select = b;
+    } else if (span_ieq(key, "WarnPaste")) {
+        if (parse_bool(v, &b)) c->warn_paste = b;
     } else if (span_ieq(key, "CloseOnExit")) {
         if (span_ieq(v, "always")) c->close_on_exit = CLOSE_ALWAYS;
         else if (span_ieq(v, "clean")) c->close_on_exit = CLOSE_CLEAN;
@@ -344,6 +346,7 @@ bool config_write(const Config* c, Vec<char>* out) {
     ok = ok && put_kv(out, "Scheme", c->scheme, false);
     ok = ok && put_kv(out, "Theme", c->theme, false);
     ok = ok && put_kv(out, "CopyOnSelect", c->copy_on_select ? "1" : "0", false);
+    ok = ok && put_kv(out, "WarnPaste", c->warn_paste ? "1" : "0", false);
     ok = ok && put_kv(out, "CloseOnExit", CLOSE_NAMES[c->close_on_exit <= CLOSE_NEVER ? c->close_on_exit : CLOSE_CLEAN], false);
     if (c->has_placement) {
         snprintf(num, sizeof(num), "%d,%d,%d,%d,%d", c->win_x, c->win_y, c->win_w, c->win_h, c->maximized ? 1 : 0);

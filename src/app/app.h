@@ -26,3 +26,9 @@ void app_pick_folder(const char* title, const char* initial, void (*done)(void* 
 
 // Ask the main loop to close the window (after the current frame).
 void app_quit();
+
+// UI thread: true when the keyboard / mouse message being handled (or that triggered the current UI action) came
+// from real input — false when another process posted it (PostMessage / SendMessage) or injected it (SendInput),
+// per GetCurrentInputMessageSource. Admin-tab input and actions that start elevated tabs require trusted input
+// (security review BRK-1 / GUI-1 mitigation).
+bool app_last_input_trusted();

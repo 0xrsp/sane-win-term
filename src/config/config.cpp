@@ -15,6 +15,7 @@ void config_defaults(Config* c) {
     str_copy(c->theme, sizeof(c->theme), "system");
     c->scrollback = 10000;
     c->copy_on_select = false;
+    c->warn_paste = true;
     c->close_on_exit = CLOSE_CLEAN;
 }
 

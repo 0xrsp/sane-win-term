@@ -140,6 +140,9 @@ void app_quit() {
     app_wake();
 }
 
+// Contract stub (security fixes): the app-hardening agent replaces it with GetCurrentInputMessageSource tracking.
+bool app_last_input_trusted() { return true; }
+
 // ---- D3D11 ---------------------------------------------------------------------------------------------
 
 static void create_rtv() {

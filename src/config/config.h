@@ -54,6 +54,7 @@ struct Config {
     char theme[32];                     // UI theme id (app/theme.h): "system", "dark", "light"
     u32 scrollback;                     // lines, [0, 100000]
     bool copy_on_select;
+    bool warn_paste;                    // confirm multi-line / large pastes (ini WarnPaste, default on)
     u8 close_on_exit;                   // CloseOnExit
 
     // Main window placement (workspace coordinates)
