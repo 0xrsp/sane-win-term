@@ -19,10 +19,13 @@
 
 namespace {
 
-// Folder existence, re-checked at most every DIR_CHECK_SECONDS per slot (paths can be slow network shares).
+// Folder existence, re-checked at most every DIR_CHECK_SECONDS per slot. Network paths are never probed from the UI
+// thread (an unreachable server blocks for seconds, and a hostile one collects credentials): DIR_UNCHECKED.
+enum DirState : u8 { DIR_MISSING, DIR_EXISTS, DIR_UNCHECKED };
+
 struct DirCheck {
     char path[CFG_PATH_MAX];    // resolved
-    bool exists;
+    u8 state;                   // DirState
     f64 at;
 };
 
@@ -148,16 +151,18 @@ static void row_indent(f32 label_w) {
     if (label_w > 0.0f) ImGui::SetCursorPosX(label_w);
 }
 
-static bool dir_exists_cached(u32 slot, const char* raw, char* resolved, u32 cap) {
+static u8 dir_state_cached(u32 slot, const char* raw, char* resolved, u32 cap) {
     config_resolve_dir(raw, resolved, cap);
     DirCheck* d = &s_dir_checks[slot];
     const f64 now = timer_now();
     if (strcmp(d->path, resolved) != 0 || now - d->at > DIR_CHECK_SECONDS) {
         str_copy(d->path, sizeof(d->path), resolved);
-        d->exists = resolved[0] && path_is_dir(resolved);
+        if (!resolved[0]) d->state = DIR_MISSING;
+        else if (path_is_network(resolved)) d->state = DIR_UNCHECKED;
+        else d->state = path_is_dir(resolved) ? DIR_EXISTS : DIR_MISSING;
         d->at = now;
     }
-    return d->exists;
+    return d->state;
 }
 
 static bool active_tab_dir(char* out, u32 cap) {
@@ -243,7 +248,7 @@ static void draw_default_dir(f32 label_w) {
     if (ui_input("##default_dir", "%USERPROFILE%", g_config.default_dir, sizeof(g_config.default_dir))) changed();
 
     char resolved[CFG_PATH_MAX];
-    const bool exists = dir_exists_cached(DIR_SLOT_DEFAULT, g_config.default_dir, resolved, sizeof(resolved));
+    const u8 state = dir_state_cached(DIR_SLOT_DEFAULT, g_config.default_dir, resolved, sizeof(resolved));
 
     row_indent(label_w);
     if (ImGui::Button("Browse…##default_dir")) app_pick_folder("Default directory", resolved, on_pick_default_dir, nullptr);
@@ -260,8 +265,11 @@ static void draw_default_dir(f32 label_w) {
 
     row_indent(label_w);
     char msg[CFG_PATH_MAX + 64];
-    if (exists) {
+    if (state == DIR_EXISTS) {
         snprintf(msg, sizeof(msg), "New tabs start in %s", resolved);
+        hint_text(msg);
+    } else if (state == DIR_UNCHECKED) {
+        snprintf(msg, sizeof(msg), "New tabs start in %s (network folder, not checked)", resolved);
         hint_text(msg);
     } else {
         snprintf(msg, sizeof(msg), "Folder not found: %s", resolved[0] ? resolved : "(empty)");
@@ -380,11 +388,12 @@ static void startup_shell_combo(StartupTab* s) {
 static void startup_dir_cell(u32 i, StartupTab* s) {
     char resolved[CFG_PATH_MAX];
     const char* raw = s->dir[0] ? s->dir : g_config.default_dir;
-    const bool exists = dir_exists_cached(DIR_SLOT_STARTUP + i, raw, resolved, sizeof(resolved));
+    const u8 state = dir_state_cached(DIR_SLOT_STARTUP + i, raw, resolved, sizeof(resolved));
     const f32 sp = ui_px(4.0f);
     ImGui::SetNextItemWidth(-(ImGui::GetFrameHeight() + sp));
     if (ui_input("##dir", "Default directory", s->dir, sizeof(s->dir))) changed();
-    if (!exists) missing_folder(resolved);
+    if (state == DIR_MISSING) missing_folder(resolved);
+    else if (state == DIR_UNCHECKED) ImGui::SetItemTooltip("%s\n(network folder, not checked)", resolved);
     else if (!s->dir[0] || strchr(s->dir, '%')) ImGui::SetItemTooltip("%s", resolved);
     ImGui::SameLine(0.0f, sp);
     if (!ui_combo("##dirs", nullptr, ImGuiComboFlags_NoPreview | ImGuiComboFlags_PopupAlignLeft | ImGuiComboFlags_HeightLarge))
@@ -554,10 +563,11 @@ static void draw_bookmarks() {
 
             ImGui::TableNextColumn();
             char resolved[CFG_PATH_MAX];
-            const bool exists = dir_exists_cached(i, b->path, resolved, sizeof(resolved));
+            const u8 state = dir_state_cached(i, b->path, resolved, sizeof(resolved));
             ImGui::SetNextItemWidth(-FLT_MIN);
             if (ui_input("##path", nullptr, b->path, sizeof(b->path))) changed();
-            if (!exists) missing_folder(resolved);
+            if (state == DIR_MISSING) missing_folder(resolved);
+            else if (state == DIR_UNCHECKED) ImGui::SetItemTooltip("%s\n(network folder, not checked)", resolved);
             else if (strchr(b->path, '%')) ImGui::SetItemTooltip("%s", resolved);
 
             ImGui::TableNextColumn();
@@ -628,6 +638,13 @@ static void draw_builtins() {
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
         ImGui::TextUnformatted(p->name);
+        if (p->per_user) {
+            ImGui::PushFont(nullptr, ui_font_size(12.0f));
+            ImGui::TextColored(col_dim(), "installed per-user");
+            ImGui::PopFont();
+            ImGui::SetItemTooltip("Found in a per-user location (HKCU, %%LocalAppData%% or your PATH). Programs running "
+                                  "as you can replace it, including what its admin tabs run.");
+        }
         ImGui::TableNextColumn();
         if (g_fonts.mono) ImGui::PushFont(g_fonts.mono, 0.0f);
         ImGui::TextWrapped("%s", p->cmdline);
@@ -641,6 +658,12 @@ static bool custom_name_taken(u32 self, const char* name) {
     for (u32 i = 0; i < g_config.custom_count; ++i)
         if (i != self && str_ieq(g_config.customs[i].name, name)) return true;
     return false;
+}
+
+static u32 first_custom_named(const char* name) {
+    for (u32 i = 0; i < g_config.custom_count; ++i)
+        if (str_ieq(g_config.customs[i].name, name)) return i;
+    return UINT32_MAX;
 }
 
 static void add_custom_profile() {
@@ -707,6 +730,15 @@ static void draw_custom(u32 i, f32 label_w, f32 fs, i32* remove_at) {
     } else if (custom_name_taken(i, p->name)) {
         row_indent(label_w);
         colored_wrapped(col_warn(), "Another profile has the same name; only the first one is listed.");
+    }
+    // The built profile (quoting / expansion problems), when this entry is the one listed under its name.
+    char id[CFG_ID_MAX];
+    snprintf(id, sizeof(id), "custom:%s", p->name);
+    const Profile* built = p->name[0] && p->cmdline[0] && first_custom_named(p->name) == i ? profiles_find(&g_profiles, id)
+                                                                                            : nullptr;
+    if (const char* issue = built ? profile_issue_text(built) : nullptr) {
+        row_indent(label_w);
+        colored_wrapped(built->issue == PROF_ISSUE_TOO_LONG ? col_error() : col_warn(), issue);
     }
     ImGui::PopID();
 }
