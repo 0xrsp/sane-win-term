@@ -61,11 +61,14 @@ struct DevFlags {
     u32 type_len;
     f64 type_at;
     u32 type_tab;               // Tab.id of the first tab
-    char open[32];              // --open menu|dialog|settings|settings-startup|tabmenu
+    char open[32];              // --open menu|dialog|settings[-<page>]|tabmenu
     u32 frames;
+    u32 settle;                 // frames still to draw after --open (scripted runs are otherwise idle)
     bool maximized;             // --maximized
     char theme[32];             // --theme system|light|dark (overrides the config, not saved)
     u32 extra_tabs;             // --tabs N: N more default tabs after the start-up tab
+    u32 fake_admin;             // --fake-admin N (scripted runs): tab N shows as admin without elevating, 0 = none
+    bool look_active;           // --look-active (scripted runs): draw as the foreground window (row not dimmed)
 };
 }  // namespace
 
@@ -94,7 +97,7 @@ static wchar_t s_title[512];
 
 void* app_hwnd() { return s_hwnd; }
 f32 app_dpi_scale() { return s_dpi_scale; }
-bool app_window_active() { return s_hwnd && GetForegroundWindow() == s_hwnd; }
+bool app_window_active() { return s_hwnd && (GetForegroundWindow() == s_hwnd || s_dev.look_active); }
 
 void app_wake() {
     if (!s_wake_posted.exchange(true) && s_hwnd) PostMessageW(s_hwnd, WM_APP_WAKE, 0, 0);
@@ -575,11 +578,17 @@ static void draw_frame() {
         else if (!strcmp(s_dev.open, "dialog")) newtab_dialog_open();
         else if (!strcmp(s_dev.open, "settings")) settings_ui_open(SETTINGS_GENERAL);
         else if (!strcmp(s_dev.open, "settings-startup")) settings_ui_open(SETTINGS_STARTUP);
+        else if (!strcmp(s_dev.open, "settings-bookmarks")) settings_ui_open(SETTINGS_BOOKMARKS);
+        else if (!strcmp(s_dev.open, "settings-profiles")) settings_ui_open(SETTINGS_PROFILES);
+        else if (!strcmp(s_dev.open, "settings-appearance")) settings_ui_open(SETTINGS_APPEARANCE);
         else if (!strcmp(s_dev.open, "tabmenu")) tabbar_open_context_menu();
+        else if (!strcmp(s_dev.open, "rename")) tabbar_open_rename();
         s_dev.open[0] = 0;
+        s_dev.settle = 8;       // auto-sized windows / children take a few frames to appear and fit
     } else if (s_dev.open[0]) {
         app_wake_in(0.05);      // the loop sleeps when idle
     }
+    if (s_dev.settle && --s_dev.settle) app_wake_in(0.02);
     titlebar_end_frame(s_main_window);
 
     // Who gets the keyboard until the next frame: the terminal when the main window (or its tab strip) is focused,
@@ -686,12 +695,18 @@ static void parse_args(int argc, wchar_t** argv, StartTab* st) {
         } else if (!wcscmp(a, L"--tabs") && has_value) {
             const int n = _wtoi(argv[++i]);
             s_dev.extra_tabs = n > 0 ? (u32)(n < (int)TAB_MAX ? n : (int)TAB_MAX) : 0;
+        } else if (!wcscmp(a, L"--fake-admin") && has_value) {
+            const int n = _wtoi(argv[++i]);
+            s_dev.fake_admin = n > 0 ? (u32)n : 0;
+        } else if (!wcscmp(a, L"--look-active")) {
+            s_dev.look_active = true;
         }
     }
     const f64 t0 = timer_now();
     if (shot) s_dev.shot_at = t0 + after;
     if (exit_after > 0.0) s_dev.exit_at = t0 + exit_after;
     s_dev.scripted = shot || exit_after > 0.0;
+    if (!s_dev.scripted) s_dev.look_active = false;
 }
 
 // The configured start-up tabs in order (unknown profile → the default one), the first one active. Returns it, or
@@ -809,6 +824,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
 
     open_start_tabs(&start);
     for (u32 i = 0; i < s_dev.extra_tabs; ++i) tabs_open_default();
+    // Dev (screenshots of the admin marker): only in scripted runs, which ignore input, so the flag is never acted on.
+    if (s_dev.scripted && s_dev.fake_admin && s_dev.fake_admin <= tabs_count()) tabs_at(s_dev.fake_admin - 1)->admin = true;
     update_title();
 
     // Frame pacing: frames at vsync while there is user input (and for a second after it, for hover delays and

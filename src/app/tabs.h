@@ -75,4 +75,5 @@ void tabbar_draw();                 // the title row: tabs + "+" (new-tab dropdo
 void tabbar_draw_overlays();        // transient notices (e.g. "Bookmarked …"), bottom right
 void tabbar_open_newtab_menu();     // opens the "+" dropdown (dev flag --open menu)
 void tabbar_open_context_menu();    // opens the active tab's context menu (dev flag --open tabmenu)
+void tabbar_open_rename();          // opens the active tab's rename popup (dev flag --open rename)
 void tabbar_notify(const char* text);

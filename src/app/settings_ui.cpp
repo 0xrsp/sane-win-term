@@ -1,10 +1,12 @@
 // Settings window (Ctrl+, / ⚙): General, Startup, Bookmarks, Profiles, Appearance. Edits g_config live and calls
-// app_config_changed() after every change (the app debounces saving).
+// app_config_changed() after every change (the app debounces saving). Own header row (title + ×), a sidebar of
+// pills, the page on the right (ui_draw.h widgets).
 #include "app/settings_ui.h"
 #include "app/app.h"
 #include "app/schemes.h"
 #include "app/tabs.h"
 #include "app/theme.h"
+#include "app/ui_draw.h"
 #include "config/config.h"
 #include "core/str.h"
 #include "core/timer.h"
@@ -76,21 +78,41 @@ static_assert(ARRAY_COUNT(PAGE_NAMES) == SETTINGS_APPEARANCE + 1, "one name per 
 
 // ---- small helpers ---------------------------------------------------------------------------------------------
 
-// Palette colors with fallbacks, so the window stays readable before the theme fills g_pal.
-static ImVec4 col_error() { return g_pal.error.w > 0.0f ? g_pal.error : ImVec4(0.93f, 0.33f, 0.31f, 1.0f); }
-static ImVec4 col_warn() { return g_pal.warn.w > 0.0f ? g_pal.warn : ImVec4(0.95f, 0.70f, 0.25f, 1.0f); }
-static ImVec4 col_dim() {
-    return g_pal.on_surface_variant.w > 0.0f ? g_pal.on_surface_variant : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
-}
+static ImVec4 col_error() { return g_pal.error; }
+static ImVec4 col_warn() { return g_pal.warn; }
+static ImVec4 col_dim() { return g_pal.text_dim; }
 
 static ImU32 rgb_u32(u32 c) { return IM_COL32((c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF, 0xFF); }
 
 static void changed() { app_config_changed(); }
 
-static void hint_text(const char* text) {
-    ImGui::PushStyleColor(ImGuiCol_Text, col_dim());
-    ImGui::TextWrapped("%s", text);
-    ImGui::PopStyleColor();
+static void hint_text(const char* text) { ui_hint(text); }
+
+// Table header row in the section-label style (small, secondary, no hover highlight).
+static void table_headers() {
+    ImGui::PushFont(g_fonts.semibold, ui_font_size(13.0f));
+    ImGui::PushStyleColor(ImGuiCol_Text, g_pal.text_dim);
+    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0, 0, 0, 0));
+    ImGui::TableHeadersRow();
+    ImGui::PopStyleColor(3);
+    ImGui::PopFont();
+}
+
+// Row actions: quiet icon buttons the height of a field.
+static bool icon_action(const char* id, UiIcon icon, const char* tip) {
+    const f32 h = ImGui::GetFrameHeight();
+    const bool pressed = ui_icon_button(id, icon, ImVec2(h, h), icon == UI_ICON_CLOSE ? ui_px(9.0f) : ui_px(10.0f));
+    if (tip) ImGui::SetItemTooltip("%s", tip);
+    return pressed;
+}
+
+// A path field whose folder doesn't exist: error-colored outline + tooltip (for the item just drawn).
+static void missing_folder(const char* resolved) {
+    if (!ImGui::IsItemActive())
+        ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), ui_col(g_pal.error),
+                                            ImGui::GetStyle().FrameRounding, 1.0f);
+    ImGui::SetItemTooltip("Folder not found: %s", resolved[0] ? resolved : "(empty)");
 }
 
 static void colored_wrapped(ImVec4 col, const char* text) {
@@ -171,11 +193,11 @@ static void draw_default_shell(f32 label_w, f32 fs) {
 
     row_label("Default shell", label_w);
     ImGui::SetNextItemWidth(fs * 18.0f);
-    if (ImGui::BeginCombo("##default_shell", preview, ImGuiComboFlags_HeightLarge)) {
+    if (ui_combo("##default_shell", preview, ImGuiComboFlags_HeightLarge)) {
         for (u32 i = 0; i < g_profiles.count; ++i) {
             const Profile* p = &g_profiles.items[i];
             ImGui::PushID((int)i);
-            if (ImGui::Selectable(p->name, p == cur)) {
+            if (ui_item(p->name, p == cur)) {
                 str_copy(g_config.default_profile, sizeof(g_config.default_profile), p->id);
                 changed();
             }
@@ -192,7 +214,7 @@ static void draw_default_shell(f32 label_w, f32 fs) {
     }
 
     row_indent(label_w);
-    if (ImGui::Checkbox("Run as administrator", &g_config.default_admin)) changed();
+    if (ui_checkbox("Run as administrator", &g_config.default_admin)) changed();
     ImGui::SetItemTooltip("Ctrl+Shift+T (and the start-up tab, unless the Startup page lists tabs) open the default shell "
                           "elevated (one UAC prompt per run).");
 }
@@ -200,8 +222,7 @@ static void draw_default_shell(f32 label_w, f32 fs) {
 static void draw_default_dir(f32 label_w) {
     row_label("Default directory", label_w);
     ImGui::SetNextItemWidth(-FLT_MIN);
-    if (ImGui::InputTextWithHint("##default_dir", "%USERPROFILE%", g_config.default_dir, sizeof(g_config.default_dir)))
-        changed();
+    if (ui_input("##default_dir", "%USERPROFILE%", g_config.default_dir, sizeof(g_config.default_dir))) changed();
 
     char resolved[CFG_PATH_MAX];
     const bool exists = dir_exists_cached(DIR_SLOT_DEFAULT, g_config.default_dir, resolved, sizeof(resolved));
@@ -234,36 +255,41 @@ static void draw_general() {
     const f32 fs = ImGui::GetFontSize();
     const f32 label_w = floorf(fs * 10.5f);
 
-    ImGui::SeparatorText("New tabs");
+    ui_section("New tabs");
     draw_default_shell(label_w, fs);
-    ImGui::Spacing();
     draw_default_dir(label_w);
 
-    ImGui::SeparatorText("Behavior");
+    ui_section("Behavior");
     row_label("When the shell exits", label_w);
-    int close = g_config.close_on_exit <= CLOSE_NEVER ? (int)g_config.close_on_exit : (int)CLOSE_CLEAN;
+    const u32 close = g_config.close_on_exit <= CLOSE_NEVER ? g_config.close_on_exit : (u32)CLOSE_CLEAN;
     ImGui::SetNextItemWidth(fs * 18.0f);
-    if (ImGui::Combo("##close_on_exit", &close, CLOSE_LABELS, (int)ARRAY_COUNT(CLOSE_LABELS))) {
-        g_config.close_on_exit = (u8)close;
-        changed();
+    if (ui_combo("##close_on_exit", CLOSE_LABELS[close])) {
+        for (u32 i = 0; i < ARRAY_COUNT(CLOSE_LABELS); ++i)
+            if (ui_item(CLOSE_LABELS[i], i == close)) {
+                g_config.close_on_exit = (u8)i;
+                changed();
+            }
+        ImGui::EndCombo();
     }
     ImGui::SetItemTooltip("A tab that stays open shows the exit code; Enter restarts the shell, Esc closes the tab.");
 
     row_label("Scrollback lines", label_w);
     int lines = (int)g_config.scrollback;
     ImGui::SetNextItemWidth(fs * 9.0f);
-    if (ImGui::InputInt("##scrollback", &lines, 1000, 10000)) {
+    if (ImGui::InputInt("##scrollback", &lines, 0, 0)) {
         lines = lines < 0 ? 0 : lines > 100000 ? 100000 : lines;
         if ((u32)lines != g_config.scrollback) {
             g_config.scrollback = (u32)lines;
             changed();
         }
     }
+    ui_focus_ring();
     ImGui::SameLine();
+    ImGui::AlignTextToFramePadding();
     ImGui::TextDisabled("0 – 100000");
 
     row_indent(label_w);
-    if (ImGui::Checkbox("Copy on select", &g_config.copy_on_select)) changed();
+    if (ui_checkbox("Copy on select", &g_config.copy_on_select)) changed();
     ImGui::SetItemTooltip("Copy the selection to the clipboard as soon as the mouse button is released.");
 }
 
@@ -311,7 +337,7 @@ static void startup_shell_combo(StartupTab* s) {
     else snprintf(preview, sizeof(preview), "%s (not installed)", s->profile);
     if (!cur) ImGui::PushStyleColor(ImGuiCol_Text, col_warn());
     ImGui::SetNextItemWidth(-FLT_MIN);
-    const bool open = ImGui::BeginCombo("##shell", preview, ImGuiComboFlags_HeightLarge);
+    const bool open = ui_combo("##shell", preview, ImGuiComboFlags_HeightLarge);
     if (!cur) {
         ImGui::PopStyleColor();
         if (const Profile* d = profiles_default(&g_profiles, &g_config))
@@ -321,7 +347,7 @@ static void startup_shell_combo(StartupTab* s) {
     for (u32 i = 0; i < g_profiles.count; ++i) {
         const Profile* p = &g_profiles.items[i];
         ImGui::PushID((int)i);
-        if (ImGui::Selectable(p->name, p == cur)) {
+        if (ui_item(p->name, p == cur)) {
             str_copy(s->profile, sizeof(s->profile), p->id);
             changed();
         }
@@ -336,42 +362,34 @@ static void startup_shell_combo(StartupTab* s) {
 static void startup_dir_cell(u32 i, StartupTab* s) {
     char resolved[CFG_PATH_MAX];
     const char* raw = s->dir[0] ? s->dir : g_config.default_dir;
-    if (!dir_exists_cached(DIR_SLOT_STARTUP + i, raw, resolved, sizeof(resolved))) {
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextColored(col_error(), "!");
-        ImGui::SetItemTooltip("Folder not found: %s", resolved[0] ? resolved : "(empty)");
-        ImGui::SameLine();
-    }
-    const f32 sp = ImGui::GetStyle().ItemInnerSpacing.x;
+    const bool exists = dir_exists_cached(DIR_SLOT_STARTUP + i, raw, resolved, sizeof(resolved));
+    const f32 sp = ui_px(4.0f);
     ImGui::SetNextItemWidth(-(ImGui::GetFrameHeight() + sp));
-    if (ImGui::InputTextWithHint("##dir", "Default directory", s->dir, sizeof(s->dir))) changed();
-    if (!s->dir[0] || strchr(s->dir, '%')) ImGui::SetItemTooltip("%s", resolved);
+    if (ui_input("##dir", "Default directory", s->dir, sizeof(s->dir))) changed();
+    if (!exists) missing_folder(resolved);
+    else if (!s->dir[0] || strchr(s->dir, '%')) ImGui::SetItemTooltip("%s", resolved);
     ImGui::SameLine(0.0f, sp);
-    if (!ImGui::BeginCombo("##dirs", nullptr, ImGuiComboFlags_NoPreview | ImGuiComboFlags_PopupAlignLeft | ImGuiComboFlags_HeightLarge))
+    if (!ui_combo("##dirs", nullptr, ImGuiComboFlags_NoPreview | ImGuiComboFlags_PopupAlignLeft | ImGuiComboFlags_HeightLarge))
         return;
     char def[CFG_PATH_MAX];
     config_resolve_dir(g_config.default_dir, def, sizeof(def));
-    if (ImGui::Selectable("Default directory", !s->dir[0])) {
+    if (ui_item("Default directory", !s->dir[0], def)) {
         s->dir[0] = 0;
         changed();
     }
-    ImGui::SameLine();
-    ImGui::TextDisabled("%s", def);
-    if (g_config.bookmark_count) ImGui::Separator();
+    if (g_config.bookmark_count) ui_separator();
     for (u32 b = 0; b < g_config.bookmark_count; ++b) {
         const Bookmark* bm = &g_config.bookmarks[b];
         char name[CFG_NAME_MAX];
         ImGui::PushID((int)b);
-        if (ImGui::Selectable(bookmark_label(bm, name, sizeof(name)), !strcmp(bm->path, s->dir))) {
+        if (ui_item(bookmark_label(bm, name, sizeof(name)), !strcmp(bm->path, s->dir), bm->path)) {
             str_copy(s->dir, sizeof(s->dir), bm->path);
             changed();
         }
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s", bm->path);
         ImGui::PopID();
     }
-    ImGui::Separator();
-    if (ImGui::Selectable("Browse…")) app_pick_folder("Start-up tab directory", resolved, on_pick_startup_dir, (void*)(uintptr_t)i);
+    ui_separator();
+    if (ui_item("Browse…")) app_pick_folder("Start-up tab directory", resolved, on_pick_startup_dir, (void*)(uintptr_t)i);
     ImGui::EndCombo();
 }
 
@@ -379,17 +397,17 @@ static void draw_startup_table() {
     const f32 fs = ImGui::GetFontSize();
     const ImGuiStyle& st = ImGui::GetStyle();
     const f32 btn_w = ImGui::GetFrameHeight();
-    const f32 actions_w = btn_w * 3.0f + st.ItemSpacing.x * 2.0f;
+    const f32 actions_w = btn_w * 3.0f + st.ItemSpacing.x;
     const f32 admin_w = ImGui::CalcTextSize("Admin").x + st.CellPadding.x * 2.0f;
     i32 remove_at = -1, move_at = -1, move_by = 0;
 
-    const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp;
+    const ImGuiTableFlags flags = ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp;
     if (!ImGui::BeginTable("##startup", 4, flags)) return;
     ImGui::TableSetupColumn("Shell", ImGuiTableColumnFlags_WidthFixed, floorf(fs * 11.0f));
     ImGui::TableSetupColumn("Admin", ImGuiTableColumnFlags_WidthFixed, admin_w > btn_w ? admin_w : btn_w);
     ImGui::TableSetupColumn("Directory", ImGuiTableColumnFlags_WidthStretch, 1.0f);    // explicit: Prop would use the content width
     ImGui::TableSetupColumn("##actions", ImGuiTableColumnFlags_WidthFixed, actions_w);
-    ImGui::TableHeadersRow();
+    table_headers();
 
     for (u32 i = 0; i < g_config.startup_count; ++i) {
         StartupTab* s = &g_config.startup_tabs[i];
@@ -400,7 +418,7 @@ static void draw_startup_table() {
         startup_shell_combo(s);
 
         ImGui::TableNextColumn();
-        if (ImGui::Checkbox("##admin", &s->admin)) changed();
+        if (ui_checkbox("##admin", &s->admin)) changed();
         ImGui::SetItemTooltip("Run as administrator (one UAC prompt per run).");
 
         ImGui::TableNextColumn();
@@ -408,21 +426,20 @@ static void draw_startup_table() {
 
         ImGui::TableNextColumn();
         ImGui::BeginDisabled(i == 0);
-        if (ImGui::ArrowButton("##up", ImGuiDir_Up)) {
+        if (icon_action("##up", UI_ICON_UP, "Move up")) {
             move_at = (i32)i;
             move_by = -1;
         }
         ImGui::EndDisabled();
-        ImGui::SameLine();
+        ImGui::SameLine(0.0f, st.ItemSpacing.x * 0.5f);
         ImGui::BeginDisabled(i + 1 == g_config.startup_count);
-        if (ImGui::ArrowButton("##down", ImGuiDir_Down)) {
+        if (icon_action("##down", UI_ICON_DOWN, "Move down")) {
             move_at = (i32)i;
             move_by = 1;
         }
         ImGui::EndDisabled();
-        ImGui::SameLine();
-        if (ImGui::Button("×", ImVec2(btn_w, 0.0f))) remove_at = (i32)i;
-        ImGui::SetItemTooltip("Remove");
+        ImGui::SameLine(0.0f, st.ItemSpacing.x * 0.5f);
+        if (icon_action("##remove", UI_ICON_CLOSE, "Remove")) remove_at = (i32)i;
         ImGui::PopID();
     }
     ImGui::EndTable();
@@ -443,18 +460,19 @@ static void draw_startup() {
     ImGui::Spacing();
 
     const bool list = g_config.startup_count > 0;
-    if (ImGui::RadioButton("One tab with the default shell and directory", !list)) set_startup_mode(false);
+    if (ui_radio("One tab with the default shell and directory", !list)) set_startup_mode(false);
     if (!list) {
         const Profile* d = profiles_default(&g_profiles, &g_config);
         char def[CFG_PATH_MAX], msg[CFG_PATH_MAX + CFG_NAME_MAX + 64];
         config_resolve_dir(g_config.default_dir, def, sizeof(def));
         snprintf(msg, sizeof(msg), "%s%s in %s (set on the General page).", d ? d->name : "(no shell)",
                  g_config.default_admin ? " as administrator" : "", def);
-        ImGui::Indent(ImGui::GetFrameHeightWithSpacing());
+        const f32 indent = roundf(ImGui::GetFontSize() + ui_px(4.0f)) + ImGui::GetStyle().ItemInnerSpacing.x;     // under the label
+        ImGui::Indent(indent);
         hint_text(msg);
-        ImGui::Unindent(ImGui::GetFrameHeightWithSpacing());
+        ImGui::Unindent(indent);
     }
-    if (ImGui::RadioButton("These tabs:", list)) set_startup_mode(true);
+    if (ui_radio("These tabs:", list)) set_startup_mode(true);
     if (!g_config.startup_count) return;
 
     ImGui::Spacing();
@@ -493,17 +511,17 @@ static void draw_bookmarks() {
 
     const f32 footer_h = ImGui::GetFrameHeightWithSpacing() * 2.0f + st.ItemSpacing.y;
     const f32 btn_w = ImGui::GetFrameHeight();
-    const f32 actions_w = ImGui::CalcTextSize("Browse…").x + st.FramePadding.x * 2.0f + btn_w * 3.0f + st.ItemSpacing.x * 3.0f;
+    const f32 actions_w = ImGui::CalcTextSize("Browse…").x + st.FramePadding.x * 2.0f + btn_w * 3.0f + st.ItemSpacing.x * 1.5f;
     i32 remove_at = -1, move_at = -1, move_by = 0;
 
-    const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY |
+    const ImGuiTableFlags flags = ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY |
                                   ImGuiTableFlags_SizingStretchProp;
     if (ImGui::BeginTable("##bookmarks", 3, flags, ImVec2(0.0f, -footer_h))) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch, 0.3f);
         ImGui::TableSetupColumn("Folder", ImGuiTableColumnFlags_WidthStretch, 0.7f);
         ImGui::TableSetupColumn("##actions", ImGuiTableColumnFlags_WidthFixed, actions_w);
-        ImGui::TableHeadersRow();
+        table_headers();
 
         for (u32 i = 0; i < g_config.bookmark_count; ++i) {
             Bookmark* b = &g_config.bookmarks[i];
@@ -514,39 +532,34 @@ static void draw_bookmarks() {
             char label[CFG_NAME_MAX];
             bookmark_label(b, label, sizeof(label));
             ImGui::SetNextItemWidth(-FLT_MIN);
-            if (ImGui::InputTextWithHint("##name", label, b->name, sizeof(b->name))) changed();
+            if (ui_input("##name", label, b->name, sizeof(b->name))) changed();
 
             ImGui::TableNextColumn();
             char resolved[CFG_PATH_MAX];
-            if (!dir_exists_cached(i, b->path, resolved, sizeof(resolved))) {
-                ImGui::AlignTextToFramePadding();
-                ImGui::TextColored(col_error(), "!");
-                ImGui::SetItemTooltip("Folder not found: %s", resolved[0] ? resolved : "(empty)");
-                ImGui::SameLine();
-            }
+            const bool exists = dir_exists_cached(i, b->path, resolved, sizeof(resolved));
             ImGui::SetNextItemWidth(-FLT_MIN);
-            if (ImGui::InputText("##path", b->path, sizeof(b->path))) changed();
-            if (strchr(b->path, '%')) ImGui::SetItemTooltip("%s", resolved);
+            if (ui_input("##path", nullptr, b->path, sizeof(b->path))) changed();
+            if (!exists) missing_folder(resolved);
+            else if (strchr(b->path, '%')) ImGui::SetItemTooltip("%s", resolved);
 
             ImGui::TableNextColumn();
             if (ImGui::Button("Browse…")) app_pick_folder("Bookmark folder", resolved, on_pick_bookmark_path, (void*)(uintptr_t)i);
-            ImGui::SameLine();
+            ImGui::SameLine(0.0f, st.ItemSpacing.x * 0.5f);
             ImGui::BeginDisabled(i == 0);
-            if (ImGui::ArrowButton("##up", ImGuiDir_Up)) {
+            if (icon_action("##up", UI_ICON_UP, "Move up")) {
                 move_at = (i32)i;
                 move_by = -1;
             }
             ImGui::EndDisabled();
-            ImGui::SameLine();
+            ImGui::SameLine(0.0f, st.ItemSpacing.x * 0.5f);
             ImGui::BeginDisabled(i + 1 == g_config.bookmark_count);
-            if (ImGui::ArrowButton("##down", ImGuiDir_Down)) {
+            if (icon_action("##down", UI_ICON_DOWN, "Move down")) {
                 move_at = (i32)i;
                 move_by = 1;
             }
             ImGui::EndDisabled();
-            ImGui::SameLine();
-            if (ImGui::Button("×", ImVec2(btn_w, 0.0f))) remove_at = (i32)i;
-            ImGui::SetItemTooltip("Remove");
+            ImGui::SameLine(0.0f, st.ItemSpacing.x * 0.5f);
+            if (icon_action("##remove", UI_ICON_CLOSE, "Remove")) remove_at = (i32)i;
             ImGui::PopID();
         }
         if (!g_config.bookmark_count) {
@@ -588,9 +601,9 @@ static void draw_bookmarks() {
 // ---- Profiles --------------------------------------------------------------------------------------------------
 
 static void draw_builtins() {
-    if (!ImGui::BeginTable("##builtins", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) return;
+    if (!ImGui::BeginTable("##builtins", 2, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) return;
     ImGui::TableSetupColumn("Shell", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 9.0f);
-    ImGui::TableSetupColumn("Command line", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn("Command line", ImGuiTableColumnFlags_WidthStretch, 1.0f);    // explicit: Prop would use the content width
     for (u32 i = 0; i < g_profiles.count; ++i) {
         const Profile* p = &g_profiles.items[i];
         if (p->kind == PROF_CUSTOM) continue;
@@ -642,9 +655,17 @@ static void draw_custom(u32 i, f32 label_w, f32 fs, i32* remove_at) {
     snprintf(old_id, sizeof(old_id), "custom:%s", p->name);
     const bool was_default = str_ieq(old_id, g_config.default_profile);
 
+    // One card per profile: a rounded 1 px outline around the fields.
+    const ImGuiStyle& st = ImGui::GetStyle();
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(ui_px(14.0f), ui_px(12.0f)));
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, ui_px(8.0f));
+    ImGui::BeginChild("##card", ImVec2(0.0f, 0.0f),
+                      ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding,
+                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::PopStyleVar(2);
     row_label("Name", label_w);
     ImGui::SetNextItemWidth(fs * 16.0f);
-    if (ImGui::InputText("##name", p->name, sizeof(p->name))) {
+    if (ui_input("##name", nullptr, p->name, sizeof(p->name))) {
         if (was_default) snprintf(g_config.default_profile, sizeof(g_config.default_profile), "custom:%s", p->name);
         for (u32 s = 0; s < g_config.startup_count; ++s) {
             StartupTab* t = &g_config.startup_tabs[s];
@@ -652,18 +673,20 @@ static void draw_custom(u32 i, f32 label_w, f32 fs, i32* remove_at) {
         }
         changed();
     }
+    const f32 remove_w = ImGui::CalcTextSize("Remove").x + st.FramePadding.x * 2.0f;
     ImGui::SameLine();
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - remove_w);
     if (ImGui::Button("Remove")) *remove_at = (i32)i;
 
     row_label("Command line", label_w);
     ImGui::SetNextItemWidth(-FLT_MIN);
-    if (ImGui::InputTextWithHint("##cmd", "e.g. py.exe -q   or   \"C:\\Program Files\\App\\app.exe\" --flag", p->cmdline,
-                                 sizeof(p->cmdline)))
+    if (ui_input("##cmd", "e.g. py.exe -q   or   \"C:\\Program Files\\App\\app.exe\" --flag", p->cmdline, sizeof(p->cmdline)))
         changed();
 
     row_label("Environment", label_w);
-    const ImVec2 env_size(-FLT_MIN, ImGui::GetTextLineHeight() * 3.0f + ImGui::GetStyle().FramePadding.y * 2.0f);
+    const ImVec2 env_size(-FLT_MIN, ImGui::GetTextLineHeight() * 3.0f + st.FramePadding.y * 2.0f);
     if (ImGui::InputTextMultiline("##env", p->env, sizeof(p->env), env_size)) changed();
+    ui_focus_ring();
     ImGui::SetItemTooltip("Extra environment variables: one NAME=value per line. %%VARIABLES%% are expanded.");
 
     if (!p->name[0] || !p->cmdline[0]) {
@@ -673,6 +696,7 @@ static void draw_custom(u32 i, f32 label_w, f32 fs, i32* remove_at) {
         row_indent(label_w);
         colored_wrapped(col_warn(), "Another profile has the same name; only the first one is listed.");
     }
+    ImGui::EndChild();
     ImGui::PopID();
 }
 
@@ -683,6 +707,7 @@ static void draw_snippet(const char* id, const char* text, u32 lines) {
     if (g_fonts.mono) ImGui::PushFont(g_fonts.mono, 0.0f);
     const ImVec2 size(-FLT_MIN, ImGui::GetTextLineHeight() * (f32)lines + ImGui::GetStyle().FramePadding.y * 2.0f);
     ImGui::InputTextMultiline("##snippet", buf, sizeof(buf), size, ImGuiInputTextFlags_ReadOnly);
+    ui_focus_ring();
     if (g_fonts.mono) ImGui::PopFont();
     if (ImGui::Button("Copy")) ImGui::SetClipboardText(text);
     ImGui::PopID();
@@ -692,23 +717,20 @@ static void draw_profiles() {
     const f32 fs = ImGui::GetFontSize();
     const f32 label_w = floorf(fs * 8.5f);
 
-    ImGui::SeparatorText("Detected shells");
+    ui_section("Detected shells");
     draw_builtins();
     hint_text("Every shell can also be opened as administrator from the new-tab menu.");
 
-    ImGui::SeparatorText("Custom profiles");
+    ui_section("Custom profiles");
     i32 remove_at = -1;
-    for (u32 i = 0; i < g_config.custom_count; ++i) {
-        if (i) ImGui::Separator();
-        draw_custom(i, label_w, fs, &remove_at);
-    }
+    for (u32 i = 0; i < g_config.custom_count; ++i) draw_custom(i, label_w, fs, &remove_at);
     if (remove_at >= 0) remove_custom_profile((u32)remove_at);
     if (!g_config.custom_count) ImGui::TextDisabled("None yet.");
     ImGui::BeginDisabled(g_config.custom_count >= CUSTOM_PROFILE_MAX);
     if (ImGui::Button("Add custom profile")) add_custom_profile();
     ImGui::EndDisabled();
 
-    ImGui::SeparatorText("Current directory of a tab");
+    ui_section("Current directory of a tab");
     hint_text("\"Duplicate tab\" and \"Bookmark current directory\" use the directory the shell reports. cmd needs "
               "nothing. PowerShell's location is not its process directory: add this to your profile ($PROFILE) so it "
               "reports it on every prompt.");
@@ -768,44 +790,39 @@ static void draw_appearance() {
     const f32 fs = ImGui::GetFontSize();
     const f32 label_w = floorf(fs * 8.5f);
 
-    ImGui::SeparatorText("Window");
-    row_label("UI theme", label_w);
-    const char* theme_preview = g_config.theme;
-    for (u32 i = 0; i < theme_count(); ++i)
-        if (str_ieq(theme_id(i), g_config.theme)) theme_preview = theme_name(i);
-    ImGui::SetNextItemWidth(fs * 14.0f);
-    if (ImGui::BeginCombo("##theme", theme_preview)) {
-        for (u32 i = 0; i < theme_count(); ++i) {
-            const bool sel = str_ieq(theme_id(i), g_config.theme);
-            if (ImGui::Selectable(theme_name(i), sel)) {
-                str_copy(g_config.theme, sizeof(g_config.theme), theme_id(i));
-                changed();
-            }
-            if (sel) ImGui::SetItemDefaultFocus();
-        }
-        ImGui::EndCombo();
+    ui_section("Window");
+    row_label("Theme", label_w);
+    u32 theme = 0;
+    const char* names[8];
+    const u32 n = theme_count() < ARRAY_COUNT(names) ? theme_count() : (u32)ARRAY_COUNT(names);
+    for (u32 i = 0; i < n; ++i) {
+        names[i] = theme_name(i);
+        if (str_ieq(theme_id(i), g_config.theme)) theme = i;
+    }
+    if (ui_segmented("##theme", names, n, &theme)) {
+        str_copy(g_config.theme, sizeof(g_config.theme), theme_id(theme));
+        changed();
     }
 
-    ImGui::SeparatorText("Terminal");
+    ui_section("Terminal");
     const ColorScheme* cur = scheme_find(g_config.scheme);
     row_label("Color scheme", label_w);
-    ImGui::SetNextItemWidth(fs * 14.0f);
-    if (ImGui::BeginCombo("##scheme", cur ? cur->name : g_config.scheme, ImGuiComboFlags_HeightLarge)) {
-        const f32 lh = ImGui::GetTextLineHeight();
-        const f32 cell = floorf(lh * 0.5f);
+    ImGui::SetNextItemWidth(fs * 16.0f);
+    if (ui_combo("##scheme", cur ? cur->name : g_config.scheme, ImGuiComboFlags_HeightLarge)) {
+        const f32 cell = ui_px(7.0f);
         for (u32 i = 0; i < scheme_count(); ++i) {
             const ColorScheme* s = scheme_at(i);
             if (!s) continue;
             ImGui::PushID((int)i);
             const bool sel = s == cur;
-            if (ImGui::Selectable(s->name, sel)) {
+            if (ui_item(s->name, sel)) {
                 str_copy(g_config.scheme, sizeof(g_config.scheme), s->id);
                 changed();
             }
             if (sel) ImGui::SetItemDefaultFocus();
             const ImVec2 mx = ImGui::GetItemRectMax(), mn = ImGui::GetItemRectMin();
             const f32 y = floorf(mn.y + (mx.y - mn.y - cell * 2.0f) * 0.5f);
-            draw_swatches(ImGui::GetWindowDrawList(), ImVec2(mx.x - cell * 8.0f, y), cell, s);
+            draw_swatches(ImGui::GetWindowDrawList(), ImVec2(mx.x - ui_px(10.0f) - cell * 8.0f, y), cell, s);
             ImGui::PopID();
         }
         ImGui::EndCombo();
@@ -819,8 +836,7 @@ static void draw_appearance() {
 
     row_label("Font size", label_w);
     f32 size = g_config.font_size;
-    ImGui::SetNextItemWidth(fs * 14.0f);
-    if (ImGui::SliderFloat("##font_size", &size, 6.0f, 72.0f, "%.1f pt", ImGuiSliderFlags_AlwaysClamp)) {
+    if (ui_slider("##font_size", &size, 6.0f, 72.0f, floorf(fs * 14.0f))) {
         size = floorf(size * 2.0f + 0.5f) * 0.5f;
         size = size < 6.0f ? 6.0f : size > 72.0f ? 72.0f : size;
         if (size != g_config.font_size) {
@@ -829,6 +845,9 @@ static void draw_appearance() {
         }
     }
     ImGui::SameLine();
+    ImGui::AlignTextToFramePadding();
+    ImGui::Text("%.1f pt", g_config.font_size);
+    ImGui::SameLine(0.0f, fs);
     ImGui::BeginDisabled(g_config.font_size == 15.0f);
     if (ImGui::Button("Reset")) {
         g_config.font_size = 15.0f;
@@ -858,29 +877,49 @@ bool settings_ui_has_focus() { return s_open && s_has_focus; }
 void settings_ui_draw() {
     s_has_focus = false;
     if (!s_open) return;
-    const f32 scale = app_dpi_scale();
     const ImGuiViewport* vp = ImGui::GetMainViewport();
-    ImGui::SetNextWindowSize(ImVec2(760.0f * scale, 540.0f * scale), ImGuiCond_FirstUseEver);
+    const f32 margin = ui_px(24.0f);
+    ImGui::SetNextWindowSize(ImVec2(fminf(ui_px(800.0f), vp->WorkSize.x - margin * 2.0f), fminf(ui_px(560.0f), vp->WorkSize.y - margin * 3.0f)),
+                             ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(ui_px(560.0f), ui_px(360.0f)), ImVec2(FLT_MAX, FLT_MAX));
     if (s_focus_next) {
         ImGui::SetNextWindowFocus();
         s_focus_next = false;
     }
-    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking;
-    if (ImGui::Begin("Settings", &s_open, flags)) {
+    // No ImGui title bar: our header row (drag it, or any empty space, to move the window; edges resize).
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking |
+                                   ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, ui_px(10.0f));
+    const bool visible = ImGui::Begin("Settings", nullptr, flags);
+    ImGui::PopStyleVar(2);
+    if (visible) {
+        ui_window_shadow();
         s_has_focus = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
         // Esc closes the window, unless it was meant for a text field or a popup (combo) that was open.
         if (s_has_focus && !ImGui::GetIO().WantTextInput && !s_popup_was_open && ImGui::IsKeyPressed(ImGuiKey_Escape, false))
             s_open = false;
 
-        const f32 fs = ImGui::GetFontSize();
-        if (ImGui::BeginChild("##settings_nav", ImVec2(floorf(fs * 9.0f), 0.0f), ImGuiChildFlags_Borders)) {
+        const f32 gap = ui_px(12.0f), pad = gap + ui_px(14.0f);     // the title lines up with the sidebar labels
+        const ImVec2 win = ImGui::GetWindowSize();
+        ImGui::SetCursorPos(ImVec2(pad, ui_px(14.0f)));
+        if (ui_dialog_header("Settings", win.x - pad - gap)) s_open = false;
+
+        const f32 body_y = ImGui::GetCursorPosY(), body_h = fmaxf(1.0f, win.y - body_y - gap);
+        ImGui::SetCursorPos(ImVec2(gap, body_y));
+        if (ImGui::BeginChild("##settings_nav", ImVec2(ui_px(176.0f), body_h), ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground)) {
             for (u8 i = 0; i < ARRAY_COUNT(PAGE_NAMES); ++i)
-                if (ImGui::Selectable(PAGE_NAMES[i], s_page == i)) s_page = i;
+                if (ui_nav_item(PAGE_NAMES[i], s_page == i)) s_page = i;
         }
         ImGui::EndChild();
-        ImGui::SameLine();
-        if (ImGui::BeginChild("##settings_page", ImVec2(0.0f, 0.0f))) {
+        ImGui::SameLine(0.0f, ui_px(20.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(ui_px(2.0f), ui_px(2.0f)));
+        const bool page = ImGui::BeginChild("##settings_page", ImVec2(win.x - ImGui::GetCursorPosX() - gap, body_h),
+                                            ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoBackground);
+        ImGui::PopStyleVar();
+        if (page) {
+            ImGui::PushItemWidth(-ui_px(12.0f));
             switch (s_page) {
             case SETTINGS_GENERAL: draw_general(); break;
             case SETTINGS_STARTUP: draw_startup(); break;
@@ -889,6 +928,7 @@ void settings_ui_draw() {
             case SETTINGS_APPEARANCE: draw_appearance(); break;
             default: break;
             }
+            ImGui::PopItemWidth();
         }
         ImGui::EndChild();
         s_popup_was_open = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);

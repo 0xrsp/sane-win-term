@@ -1,23 +1,25 @@
-// Tab bar (DESIGN.md §8): tabs in tabs.cpp order, admin tabs tinted, drag to reorder, × / middle-click close, a
-// context menu per tab, and the trailing "+" (new-tab dropdown: pick the shell) and "⚙" (settings) buttons. It is
-// the window's title row (titlebar.h): every clickable item is published with titlebar_add_item for the hit test,
-// the rest of the row drags the window.
+// Title row (DESIGN.md §8): our own tab strip in tabs.cpp order, "+" (new-tab dropdown: pick the shell), "⚙"
+// (settings) and the caption buttons (titlebar.cpp). Every clickable item is published with titlebar_add_item for
+// the window's hit test; the rest of the row drags the window.
 //
-// The tab order lives in tabs.cpp. ImGui only keeps its own order for tabs it already knows, so it is overwritten
-// with ours every frame (before the tab bar lays out), and dragging is done here rather than by ImGui's Reorderable
-// flag. Selection: a tab activated by the app (hotkey, new tab, close) is forced with SetSelected until ImGui shows
-// it; otherwise the tab ImGui shows (user click) becomes the active one.
+// The strip is custom-drawn (not ImGui's tab bar): flat tabs, the active one filled with the terminal's background
+// so it flows into the terminal, × on the active / hovered tab, an "Admin" pill on elevated tabs, drag to reorder,
+// middle-click close, a context menu. Tabs shrink to share the width down to a minimum, then the strip scrolls
+// (chevrons, mouse wheel) and keeps the active tab in view.
 #include "app/app.h"
 #include "app/hotkeys.h"
 #include "app/newtab_ui.h"
+#include "app/schemes.h"
 #include "app/settings_ui.h"
 #include "app/tabs.h"
 #include "app/theme.h"
 #include "app/titlebar.h"
+#include "app/ui_draw.h"
 #include "core/str.h"
 #include "core/timer.h"
 #include "imgui.h"
 #include "imgui_internal.h"
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -28,13 +30,12 @@ struct TabRect {
 };
 
 struct TabBarState {
-    u32 force_id;               // Tab.id the app activated; forced until ImGui shows it
-    u32 force_frames;
-    u32 seen_active_id;         // active tab at the end of the last frame
+    u32 seen_active_id;         // active tab at the end of the last frame (scrolled into view when it changes)
+    f32 scroll;                 // strip offset while the tabs overflow
     TabRect prev[TAB_MAX], cur[TAB_MAX];    // tab rects of the last / this frame (drag reorder, popup placement)
     u32 prev_count, cur_count;
-    ImVec2 menu_anchor;         // bottom-right of the "+" button
-    f32 menu_left;              // its left edge
+    ImVec2 menu_anchor;         // below the "+" button: its right / left edge
+    f32 menu_left;
     bool open_menu, open_ctx, open_rename;
     u32 ctx_id, rename_id;      // Tab.id of the context menu / rename popup
     ImVec2 ctx_pos;
@@ -43,9 +44,27 @@ struct TabBarState {
     char toast[300];
     f64 toast_until;
 };
+
+// One tab's layout and state for this frame.
+struct TabSlot {
+    Tab* tab;
+    char num[16];               // "[n]"
+    char text[300];             // "<short> <title>"
+    f32 natural, w;             // wanted / given width
+    f32 x0, x1;                 // screen x, scrolled
+    bool hovered, show_close, close_hovered, close_held;
+};
+
+// Strip metrics at the current DPI / font.
+struct StripMetrics {
+    f32 row_h, top, cy;         // row height, tab top, text center line
+    f32 pad_l, pad_r, close, gap, pill_fs;
+    f32 min_w, max_w;
+};
 }  // namespace
 
 static TabBarState s_bar;
+static TabSlot s_slots[TAB_MAX];
 
 void tabbar_notify(const char* text) {
     str_copy(s_bar.toast, sizeof(s_bar.toast), text);
@@ -73,6 +92,18 @@ void tabbar_open_context_menu() {
     app_wake();
 }
 
+void tabbar_open_rename() {
+    Tab* t = tabs_active();
+    if (!t) return;
+    s_bar.rename_id = t->id;
+    if (t->custom_title[0]) str_copy(s_bar.rename, sizeof(s_bar.rename), t->custom_title);
+    else tab_title(t, s_bar.rename, sizeof(s_bar.rename));
+    const TabRect* r = prev_rect(t->id);
+    s_bar.ctx_pos = ImVec2(r ? r->x0 : ui_px(8.0f), titlebar_height() + ui_px(2.0f));
+    s_bar.open_rename = true;
+    app_wake();
+}
+
 // Last path component of a title ("UCRT64:/k/source/platform" → "platform", "C:\WINDOWS\system32\cmd.exe" →
 // "cmd.exe"); empty when the title has no '/' or '\'.
 static void short_name(const char* title, char* out, u32 cap) {
@@ -87,51 +118,15 @@ static void short_name(const char* title, char* out, u32 cap) {
     snprintf(out, cap, "%.*s", (int)(end - start), title + start);
 }
 
-// "[<n>] Admin · <short> <title>###tab<id>": n = 1-based position (Ctrl+n), short = the title's last path component
-// (omitted for renamed tabs and titles without a path), "##" in titles broken up (ImGui would cut the label there).
-static void tab_label(Tab* t, u32 index, char* out, u32 cap) {
+// "[<n>]" and "<short> <title>": n = 1-based position (Ctrl+n), short = the title's last path component (omitted
+// for renamed tabs and titles without a path). Admin is a pill, not text.
+static void tab_label(Tab* t, u32 index, TabSlot* s) {
     char title[256], name[128] = {};
     tab_title(t, title, sizeof(title));
     if (!t->custom_title[0]) short_name(title, name, sizeof(name));
-    char text[400];
-    snprintf(text, sizeof(text), "[%u] %s%s%s%s", index + 1, t->admin ? "Admin \xC2\xB7 " : "", name, name[0] ? " " : "", title);
-    char clean[400];
-    u32 n = 0;
-    for (const char* s = text; *s && n + 4 < sizeof(clean); ++s) {
-        clean[n++] = *s;
-        if (*s == '#' && s[1] == '#') clean[n++] = ' ';
-    }
-    clean[n] = 0;
-    snprintf(out, cap, "%s###tab%u", clean, t->id);
+    snprintf(s->num, sizeof(s->num), "[%u]", index + 1);
+    snprintf(s->text, sizeof(s->text), "%s%s%s", name, name[0] ? " " : "", title);
 }
-
-// Overwrites ImGui's order of our tabs with tabs.cpp's (the slots of other items — buttons — are kept).
-static void push_order(ImGuiTabBar* tb, const ImGuiID* ids, u32 n) {
-    i32 slots[TAB_MAX];
-    ImGuiTabItem items[TAB_MAX];
-    u32 m = 0;
-    for (int k = 0; k < tb->Tabs.Size && m < TAB_MAX; ++k)
-        for (u32 i = 0; i < n; ++i)
-            if (tb->Tabs[k].ID == ids[i]) { slots[m++] = k; break; }
-    u32 w = 0;
-    for (u32 i = 0; i < n; ++i)
-        for (u32 j = 0; j < m; ++j)
-            if (tb->Tabs[slots[j]].ID == ids[i]) { items[w++] = tb->Tabs[slots[j]]; break; }
-    if (w != m) return;
-    for (u32 j = 0; j < m; ++j) tb->Tabs[slots[j]] = items[j];
-}
-
-static void push_admin_colors() {
-    const ImVec4 e = g_pal.error;
-    ImGui::PushStyleColor(ImGuiCol_Tab, theme_mix(g_pal.page, e, 0.10f));
-    ImGui::PushStyleColor(ImGuiCol_TabHovered, theme_mix(g_pal.page, e, 0.20f));
-    ImGui::PushStyleColor(ImGuiCol_TabSelected, theme_mix(g_pal.surface, e, 0.16f));
-    ImGui::PushStyleColor(ImGuiCol_TabSelectedOverline, e);
-    ImGui::PushStyleColor(ImGuiCol_TabDimmed, theme_mix(g_pal.page, e, 0.10f));
-    ImGui::PushStyleColor(ImGuiCol_TabDimmedSelected, theme_mix(g_pal.surface, e, 0.16f));
-    ImGui::PushStyleColor(ImGuiCol_TabDimmedSelectedOverline, e);
-}
-constexpr int ADMIN_COLORS = 7;
 
 static void tab_tooltip(Tab* t) {
     if (!ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) return;
@@ -187,20 +182,19 @@ static void bookmark_dir(Tab* t) {
     tabbar_notify(msg);
 }
 
+// ---- popups ------------------------------------------------------------------------------------------------
+
 static void context_menu() {
     if (s_bar.open_ctx) {
         s_bar.open_ctx = false;
-        if (s_bar.ctx_at_tab) {
-            const TabRect* r = prev_rect(s_bar.ctx_id);
-            s_bar.ctx_pos = r ? ImVec2(r->x0, ImGui::GetWindowPos().y + ImGui::GetWindowHeight()) : ImGui::GetMousePos();
-        } else {
-            s_bar.ctx_pos = ImGui::GetMousePos();
-        }
+        const TabRect* r = s_bar.ctx_at_tab ? prev_rect(s_bar.ctx_id) : nullptr;
+        s_bar.ctx_pos = r ? ImVec2(r->x0, titlebar_height() + ui_px(2.0f)) : ImGui::GetMousePos();
         s_bar.ctx_at_tab = false;
         ImGui::OpenPopup("##tabctx");
     }
     ImGui::SetNextWindowPos(s_bar.ctx_pos, ImGuiCond_Appearing);
-    if (!ImGui::BeginPopup("##tabctx")) return;
+    ImGui::SetNextWindowSizeConstraints(ImVec2(ui_px(220.0f), 0.0f), ImVec2(FLT_MAX, FLT_MAX));
+    if (!ui_begin_menu("##tabctx")) return;
     Tab* t = tabs_find(s_bar.ctx_id);
     if (!t) {
         ImGui::CloseCurrentPopup();
@@ -208,17 +202,17 @@ static void context_menu() {
         return;
     }
     char keys[32];
-    if (ImGui::MenuItem("Duplicate", hotkey_name(ACMD_DUPLICATE_TAB, keys, sizeof(keys)))) tabs_duplicate(t);
-    if (ImGui::MenuItem("Restart")) tabs_restart(t);
-    if (ImGui::MenuItem("Rename\xE2\x80\xA6")) {
+    if (ui_item("Duplicate", false, hotkey_name(ACMD_DUPLICATE_TAB, keys, sizeof(keys)))) tabs_duplicate(t);
+    if (ui_item("Restart")) tabs_restart(t);
+    if (ui_item("Rename\xE2\x80\xA6")) {
         s_bar.rename_id = t->id;
         if (t->custom_title[0]) str_copy(s_bar.rename, sizeof(s_bar.rename), t->custom_title);
         else tab_title(t, s_bar.rename, sizeof(s_bar.rename));
-        s_bar.open_rename = true;
+        s_bar.open_rename = true;       // at the context menu's position
     }
-    if (ImGui::MenuItem("Bookmark current directory")) bookmark_dir(t);
-    ImGui::Separator();
-    if (ImGui::MenuItem("Close", hotkey_name(ACMD_CLOSE_TAB, keys, sizeof(keys)))) tabs_close(t);
+    if (ui_item("Bookmark current directory")) bookmark_dir(t);
+    ui_separator();
+    if (ui_item("Close", false, hotkey_name(ACMD_CLOSE_TAB, keys, sizeof(keys)))) tabs_close(t);
     ImGui::EndPopup();
 }
 
@@ -228,25 +222,32 @@ static void rename_popup() {
         ImGui::OpenPopup("##rename");
     }
     ImGui::SetNextWindowPos(s_bar.ctx_pos, ImGuiCond_Appearing);
-    if (!ImGui::BeginPopup("##rename")) return;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(ui_px(16.0f), ui_px(14.0f)));
+    const bool open = ImGui::BeginPopup("##rename");
+    ImGui::PopStyleVar();
+    if (!open) return;
+    ui_window_shadow();
     Tab* t = tabs_find(s_bar.rename_id);
     if (!t) {
         ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
         return;
     }
-    ImGui::TextUnformatted("Tab name");
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 18.0f);
+    const f32 field_w = ImGui::GetFontSize() * 20.0f;
+    ui_section("Tab name");
+    ImGui::SetNextItemWidth(field_w);
     if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-    const bool enter = ImGui::InputText("##name", s_bar.rename, sizeof(s_bar.rename),
-                                        ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
-    ImGui::TextDisabled("Empty: the shell's title");
-    if (enter || ImGui::Button("OK")) {
+    const bool enter = ui_input("##name", "The shell's title", s_bar.rename, sizeof(s_bar.rename),
+                                ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+    ImGui::Dummy(ImVec2(0.0f, ui_px(2.0f)));
+    const f32 bw = floorf(ImGui::GetFontSize() * 5.5f), sp = ImGui::GetStyle().ItemSpacing.x;
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + field_w - bw * 2.0f - sp);
+    if (ImGui::Button("Cancel", ImVec2(bw, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) ImGui::CloseCurrentPopup();
+    ImGui::SameLine();
+    if (ui_button_primary("Rename", ImVec2(bw, 0.0f)) || enter) {
         str_copy(t->custom_title, sizeof(t->custom_title), s_bar.rename);
         ImGui::CloseCurrentPopup();
     }
-    ImGui::SameLine();
-    if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
 }
 
@@ -261,133 +262,304 @@ static void newtab_menu() {
     ImGui::SetNextWindowPos(right_half ? s_bar.menu_anchor : ImVec2(s_bar.menu_left, s_bar.menu_anchor.y), ImGuiCond_Appearing,
                             ImVec2(right_half ? 1.0f : 0.0f, 0.0f));
     ImGui::SetNextWindowSizeConstraints(ImVec2(floorf(ImGui::GetFontSize() * 24.0f), 0.0f), ImVec2(FLT_MAX, FLT_MAX));
-    if (ImGui::BeginPopup("##newtab_menu")) {
+    if (ui_begin_menu("##newtab_menu")) {
         newtab_menu_items();
         ImGui::EndPopup();
     }
 }
 
-// The title row (titlebar.h): [margin][tabs "+"][free: caption][⚙][_ □ ×]. Tabs are bottom-aligned, so the
-// selected one joins the terminal below; the space above them is caption too.
-void tabbar_draw() {
-    const f32 sc = theme_scale();
-    const f32 row_h = titlebar_height(), width = ImGui::GetWindowWidth(), fs = ImGui::GetFontSize();
-    const f32 margin = floorf(8.0f * sc), drag_min = floorf(32.0f * sc), gear_w = roundf(40.0f * sc);
-    const f32 pad_y = fmaxf(floorf(2.0f * sc), floorf((row_h - floorf(6.0f * sc) - fs) * 0.5f));
-    const f32 tab_h = fs + pad_y * 2.0f, strip_y = row_h - tab_h;
-    const f32 gear_x = width - titlebar_buttons_width() - gear_w;
-    const bool dim_all = !app_window_active();      // the row dims while the window is inactive
-    ImGui::SetCursorPos(ImVec2(margin, strip_y));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-    ImGui::BeginChild("##strip", ImVec2(fmaxf(1.0f, gear_x - drag_min - margin), tab_h), ImGuiChildFlags_None,
-                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground);
-    ImGui::PopStyleVar();
+// ---- strip -------------------------------------------------------------------------------------------------
 
-    const ImGuiTabBarFlags bar_flags = ImGuiTabBarFlags_FittingPolicyMixed | ImGuiTabBarFlags_DrawSelectedOverline;
-    ImGui::PushStyleVarY(ImGuiStyleVar_FramePadding, pad_y);      // the tab height
-    if (ImGui::BeginTabBar("##tabs", bar_flags)) {
-        ImGuiTabBar* tb = ImGui::GetCurrentTabBar();
-        const u32 n = tabs_count();
-        ImGuiID ids[TAB_MAX];
-        char labels[TAB_MAX][300];
-        for (u32 i = 0; i < n; ++i) {
-            tab_label(tabs_at(i), i, labels[i], sizeof(labels[i]));
-            ids[i] = ImGui::GetID(labels[i]);      // == the tab item's id (same ID stack as BeginTabItem)
+static StripMetrics strip_metrics() {
+    StripMetrics m;
+    const f32 fs = ImGui::GetFontSize();
+    m.row_h = titlebar_height();
+    m.top = ui_px(5.0f);
+    m.cy = roundf((m.top + m.row_h) * 0.5f);
+    m.pad_l = ui_px(12.0f);
+    m.pad_r = ui_px(6.0f);
+    m.close = ui_px(18.0f);
+    m.gap = ui_px(6.0f);
+    m.pill_fs = roundf(fs * 0.78f);
+    m.min_w = ui_px(88.0f);
+    m.max_w = ui_px(240.0f);
+    return m;
+}
+
+static f32 natural_width(const TabSlot& s, const StripMetrics& m) {
+    f32 w = m.pad_l + ImGui::CalcTextSize(s.num).x + ImGui::CalcTextSize(" ").x + ImGui::CalcTextSize(s.text).x + m.gap + m.close + m.pad_r;
+    if (s.tab->admin) w += ui_pill_size("Admin", m.pill_fs).x + m.gap;
+    return fminf(ceilf(w), m.max_w);
+}
+
+// Shrinks the widest tabs first until the total fits `avail` (water filling), never below min_w. Returns the total.
+static f32 fit_widths(TabSlot* slots, u32 n, f32 avail, f32 min_w) {
+    f32 total = 0.0f;
+    for (u32 i = 0; i < n; ++i) total += slots[i].natural;
+    f32 cap = FLT_MAX;
+    if (total > avail && n > 0) {
+        // The cap c with sum(min(w_i, c)) == avail: tabs narrower than the even share keep their width.
+        f32 rest = avail;
+        u32 left = n;
+        bool fixed[TAB_MAX] = {};
+        for (bool again = true; again && left > 0;) {
+            again = false;
+            cap = rest / (f32)left;
+            for (u32 i = 0; i < n; ++i)
+                if (!fixed[i] && slots[i].natural <= cap) {
+                    fixed[i] = true;
+                    rest -= slots[i].natural;
+                    --left;
+                    again = true;
+                }
         }
-        push_order(tb, ids, n);
-
-        Tab* act = tabs_active();
-        if (act && act->id != s_bar.seen_active_id) {
-            s_bar.force_id = act->id;
-            s_bar.force_frames = 0;
-        }
-        if (s_bar.force_id && (!tabs_find(s_bar.force_id) || ++s_bar.force_frames > 6)) s_bar.force_id = 0;
-
-        const ImGuiStyle& st = ImGui::GetStyle();
-        const f32 max_w = floorf(fs * 16.0f);
-        Tab *picked = nullptr, *close = nullptr, *move = nullptr;
-        i32 move_to = 0;
-        f32 items_x1 = tb->BarRect.Min.x;        // right end of the clickable part of the bar
-        s_bar.cur_count = 0;
-        for (u32 i = 0; i < n; ++i) {
-            Tab* t = tabs_at(i);
-            const u32 state = t->state.load();
-            const bool dead = state == TAB_EXITED || state == TAB_FAILED;
-            if (t->admin) push_admin_colors();
-            if (dead || dim_all) ImGui::PushStyleColor(ImGuiCol_Text, g_pal.on_surface_variant);
-            const f32 w = ImGui::CalcTextSize(labels[i], nullptr, true).x + st.FramePadding.x * 2.0f + fs + st.ItemInnerSpacing.x;
-            if (w > max_w) ImGui::SetNextItemWidth(max_w);
-            bool open = true;
-            const ImGuiTabItemFlags flags = ImGuiTabItemFlags_NoTooltip | (t->id == s_bar.force_id ? ImGuiTabItemFlags_SetSelected : 0);
-            const bool selected = ImGui::BeginTabItem(labels[i], &open, flags);
-            if (dead || dim_all) ImGui::PopStyleColor();
-            if (t->admin) ImGui::PopStyleColor(ADMIN_COLORS);
-            if (s_bar.cur_count < TAB_MAX)
-                s_bar.cur[s_bar.cur_count++] = { t->id, ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().x };
-            items_x1 = fmaxf(items_x1, ImGui::GetItemRectMax().x);
-            tab_tooltip(t);
-            drag_reorder(t, i, n, &move, &move_to);
-            if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
-                s_bar.ctx_id = t->id;
-                s_bar.open_ctx = true;
-            }
-            if (selected) {
-                ImGui::EndTabItem();
-                if (!s_bar.force_id || t->id == s_bar.force_id) picked = t;
-                if (t->id == s_bar.force_id) s_bar.force_id = 0;
-            }
-            if (!open) close = t;
-        }
-
-        char keys[32], tip[64];
-        // "+" picks the shell; the default shell (startup tab) opens with the hotkey. Trailing: right after the tabs,
-        // or at the right end of the bar once they overflow.
-        if (dim_all) ImGui::PushStyleColor(ImGuiCol_Text, g_pal.on_surface_variant);
-        if (ImGui::TabItemButton("+", ImGuiTabItemFlags_Trailing | ImGuiTabItemFlags_NoTooltip)) s_bar.open_menu = true;
-        if (dim_all) ImGui::PopStyleColor();
-        s_bar.menu_anchor = ImVec2(ImGui::GetItemRectMax().x, ImGui::GetItemRectMax().y);
-        s_bar.menu_left = ImGui::GetItemRectMin().x;
-        items_x1 = fmaxf(items_x1, ImGui::GetItemRectMax().x);
-        snprintf(tip, sizeof(tip), "New tab (%s: default shell)", hotkey_name(ACMD_NEW_TAB, keys, sizeof(keys)));
-        theme_help(tip);
-        // Tabs, "+" and (when the tabs overflow) the scroll arrows take clicks; the rest of the row drags the window.
-        if (tb->ScrollButtonEnabled) items_x1 = tb->BarRect.Max.x;
-        titlebar_add_item(ImVec2(tb->BarRect.Min.x, tb->BarRect.Min.y), ImVec2(fminf(items_x1, tb->BarRect.Max.x), row_h));
-        ImGui::EndTabBar();
-
-        memcpy(s_bar.prev, s_bar.cur, sizeof(TabRect) * s_bar.cur_count);
-        s_bar.prev_count = s_bar.cur_count;
-        if (move) tabs_move(move, move_to);
-        if (picked && picked != tabs_active()) tabs_activate(picked);
-        if (close) tabs_close(close);       // closing the active tab: its neighbor gets forced next frame
-        else s_bar.seen_active_id = tabs_active() ? tabs_active()->id : 0;
+        cap = fmaxf(floorf(cap), min_w);
     }
-    ImGui::PopStyleVar();
+    total = 0.0f;
+    for (u32 i = 0; i < n; ++i) {
+        slots[i].w = fminf(slots[i].natural, cap);
+        total += slots[i].w;
+    }
+    return total;
+}
+
+// The active tab: rounded top corners, flared bottom corners, open at the bottom into the terminal.
+static void active_tab_shape(ImDrawList* dl, f32 x0, f32 x1, f32 y0, f32 y1, ImU32 col) {
+    const f32 r = ui_px(8.0f), f = ui_px(6.0f);
+    const f32 pi = 3.14159265f;
+    dl->PathLineTo(ImVec2(x0 - f, y1));
+    dl->PathArcTo(ImVec2(x0 - f, y1 - f), f, pi * 0.5f, 0.0f, 6);
+    dl->PathArcTo(ImVec2(x0 + r, y0 + r), r, pi, pi * 1.5f, 8);
+    dl->PathArcTo(ImVec2(x1 - r, y0 + r), r, pi * 1.5f, pi * 2.0f, 8);
+    dl->PathArcTo(ImVec2(x1 + f, y1 - f), f, pi, pi * 0.5f, 6);
+    dl->PathFillConcave(col);
+}
+
+static ImVec4 rgb4(u32 c) { return ImVec4(((c >> 16) & 0xFF) / 255.0f, ((c >> 8) & 0xFF) / 255.0f, (c & 0xFF) / 255.0f, 1.0f); }
+
+static void draw_tabs(ImDrawList* dl, const StripMetrics& m, u32 n, const Tab* active, bool dim_all) {
+    const ColorScheme* sc = scheme_find(g_config.scheme);
+    const ImVec4 term_bg = rgb4(sc->bg), term_fg = rgb4(sc->fg);
+    const f32 y1 = m.row_h, r = ImGui::GetStyle().FrameRounding;
+    // Hover fills, separators (between two quiet tabs), then the active tab over its neighbors' edges.
+    i32 active_i = -1;
+    for (u32 i = 0; i < n; ++i) {
+        const TabSlot& s = s_slots[i];
+        const bool is_active = s.tab == active;
+        if (is_active) active_i = (i32)i;
+        if (!is_active && s.hovered)
+            dl->AddRectFilled(ImVec2(s.x0 + ui_px(2.0f), m.top + ui_px(2.0f)), ImVec2(s.x1 - ui_px(2.0f), y1 - ui_px(4.0f)),
+                              ui_col(g_pal.hover), r);
+        if (i + 1 < n) {
+            const TabSlot& nx = s_slots[i + 1];
+            const bool quiet = !is_active && !s.hovered && nx.tab != active && !nx.hovered;
+            const f32 h = ui_px(7.0f);
+            if (quiet) dl->AddRectFilled(ImVec2(s.x1, m.cy - h), ImVec2(s.x1 + 1.0f, m.cy + h), ui_col(g_pal.border));
+        }
+    }
+    if (active_i >= 0) {
+        const TabSlot& s = s_slots[active_i];
+        active_tab_shape(dl, s.x0, s.x1, m.top, y1 + 1.0f, ui_col(term_bg));
+    }
+
+    const f32 line_h = ImGui::GetTextLineHeight(), ty = roundf(m.cy - line_h * 0.5f);
+    for (u32 i = 0; i < n; ++i) {
+        const TabSlot& s = s_slots[i];
+        const bool is_active = s.tab == active;
+        const u32 state = s.tab->state.load();
+        const bool dead = state == TAB_EXITED || state == TAB_FAILED;
+        ImVec4 fg, bg;
+        if (is_active) {
+            fg = term_fg;
+            bg = term_bg;
+            if (dead || dim_all) fg = theme_mix(fg, bg, 0.4f);
+        } else {
+            fg = s.hovered && !dim_all ? g_pal.text : g_pal.text_dim;
+            bg = g_pal.page;
+            if (dead) fg = theme_mix(fg, bg, 0.35f);
+        }
+        f32 x = s.x0 + m.pad_l;
+        const f32 text_x1 = s.x1 - m.pad_r - m.close - ui_px(2.0f);
+        if (s.tab->admin) {
+            const ImVec2 ps = ui_pill_size("Admin", m.pill_fs);
+            if (x + ps.x + m.gap < text_x1 - ui_px(24.0f)) {
+                ui_pill(dl, ImVec2(x, roundf(m.cy - ps.y * 0.5f)), "Admin", g_pal.error, m.pill_fs);
+                x += ps.x + m.gap;
+            } else {    // too narrow for the pill: a dot
+                const f32 d = ui_px(3.0f);
+                dl->AddCircleFilled(ImVec2(x + d, m.cy), d, ui_col(g_pal.error));
+                x += d * 2.0f + m.gap;
+            }
+        }
+        const char* parts[2] = { s.num, s.text };
+        const ImVec4 cols[2] = { theme_mix(fg, bg, 0.38f), fg };
+        for (u32 k = 0; k < 2 && x < text_x1; ++k) {
+            const char* p = parts[k];
+            const char* end = p + strlen(p);
+            ImGui::PushStyleColor(ImGuiCol_Text, cols[k]);
+            ImGui::RenderTextEllipsis(dl, ImVec2(x, ty), ImVec2(text_x1, ty + line_h), text_x1, p, end, nullptr);
+            ImGui::PopStyleColor();
+            x += ImGui::CalcTextSize(p, end).x + ImGui::CalcTextSize(" ").x;
+        }
+        if (s.show_close) {
+            const ImVec2 c0(s.x1 - m.pad_r - m.close, roundf(m.cy - m.close * 0.5f)), c1(c0.x + m.close, c0.y + m.close);
+            if (s.close_hovered || s.close_held) {      // on the terminal color: an overlay of its own fg
+                const ImVec4 over = is_active ? ImVec4(fg.x, fg.y, fg.z, s.close_held ? 0.22f : 0.14f) : g_pal.press;
+                dl->AddRectFilled(c0, c1, ui_col(over), ui_px(4.0f));
+            }
+            ui_icon(dl, UI_ICON_CLOSE, ImVec2((c0.x + c1.x) * 0.5f, (c0.y + c1.y) * 0.5f), ui_px(8.0f),
+                    ui_col(s.close_hovered ? fg : theme_mix(fg, bg, 0.2f)));
+        }
+    }
+}
+
+// Full-height flat button in the caption style (the settings gear).
+static bool caption_style_button(const char* id, UiIcon icon, ImVec2 pos, ImVec2 size, f32 icon_size, bool dim) {
+    ImGui::SetCursorScreenPos(pos);
+    const bool pressed = ImGui::InvisibleButton(id, size);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+    if (ImGui::IsItemHovered() || ImGui::IsItemActive()) dl->AddRectFilled(a, b, ui_col(ImGui::IsItemActive() ? g_pal.press : g_pal.hover));
+    ui_icon(dl, icon, ImVec2((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f), icon_size, ui_col(dim ? g_pal.text_dim : g_pal.text));
+    return pressed;
+}
+
+// The title row: [margin][tabs][+][free: caption][⚙][_ □ ×]. Tabs are bottom-aligned, so the active one joins the
+// terminal below; the band above them is caption too.
+void tabbar_draw() {
+    const StripMetrics m = strip_metrics();
+    const f32 width = ImGui::GetWindowWidth();
+    const f32 gear_w = titlebar_buttons_width() / 3.0f, gear_x = width - titlebar_buttons_width() - gear_w;
+    const f32 strip_x0 = ui_px(8.0f), strip_x1 = fmaxf(strip_x0 + 1.0f, gear_x - ui_px(40.0f));    // keep some caption
+    const f32 plus_w = ui_px(28.0f), plus_gap = ui_px(4.0f), arrow_w = ui_px(22.0f);
+    const bool dim_all = !app_window_active();      // the row dims while the window is inactive
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+
+    // Layout: natural widths, shrunk to fit, else scrolled.
+    const u32 n = tabs_count();
+    for (u32 i = 0; i < n; ++i) {
+        TabSlot& s = s_slots[i];
+        s = TabSlot{};
+        s.tab = tabs_at(i);
+        tab_label(s.tab, i, &s);
+        s.natural = natural_width(s, m);
+    }
+    f32 view_x1 = strip_x1 - plus_gap - plus_w;
+    f32 total = fit_widths(s_slots, n, fmaxf(0.0f, view_x1 - strip_x0), m.min_w);
+    const bool overflow = total > view_x1 - strip_x0 + 0.5f;
+    if (overflow) view_x1 -= arrow_w * 2.0f;
+    const f32 view_w = fmaxf(1.0f, view_x1 - strip_x0);
+
+    Tab* act = tabs_active();
+    const bool active_changed = act && act->id != s_bar.seen_active_id;
+    f32 acc = 0.0f;
+    for (u32 i = 0; i < n; ++i) {
+        TabSlot& s = s_slots[i];
+        if (overflow && active_changed && s.tab == act) {
+            if (acc < s_bar.scroll) s_bar.scroll = acc;
+            if (acc + s.w > s_bar.scroll + view_w) s_bar.scroll = acc + s.w - view_w;
+        }
+        s.x0 = acc;
+        acc += s.w;
+    }
+    const bool strip_hovered = ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(ImVec2(strip_x0, m.top), ImVec2(view_x1, m.row_h));
+    if (overflow && strip_hovered) s_bar.scroll -= (ImGui::GetIO().MouseWheel + ImGui::GetIO().MouseWheelH) * ui_px(80.0f);
+    s_bar.scroll = overflow ? fminf(fmaxf(s_bar.scroll, 0.0f), total - view_w) : 0.0f;
+    for (u32 i = 0; i < n; ++i) {
+        s_slots[i].x0 = roundf(strip_x0 + s_slots[i].x0 - s_bar.scroll);
+        s_slots[i].x1 = s_slots[i].x0 + s_slots[i].w;
+    }
+
+    // Interaction: one invisible button per tab (left: select / drag, middle: close, right: menu) + its ×.
+    Tab *picked = nullptr, *close = nullptr, *move = nullptr;
+    i32 move_to = 0;
+    s_bar.cur_count = 0;
+    const bool window_hovered = ImGui::IsWindowHovered();
+    ImGui::PushClipRect(ImVec2(strip_x0, 0.0f), ImVec2(view_x1, m.row_h), true);
+    ImGui::PushID("##tabs");
+    for (u32 i = 0; i < n; ++i) {
+        TabSlot& s = s_slots[i];
+        Tab* t = s.tab;
+        ImGui::PushID((int)t->id);
+        const ImVec2 a(s.x0, m.top), b(s.x1, m.row_h);
+        ImGui::SetCursorScreenPos(a);
+        ImGui::SetNextItemAllowOverlap();
+        const bool pressed = ImGui::InvisibleButton("##tab", ImVec2(s.w, m.row_h - m.top),
+                                                    ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonMiddle);
+        s.hovered = window_hovered && ImGui::IsMouseHoveringRect(a, b) && ImGui::IsMouseHoveringRect(ImVec2(strip_x0, 0.0f), ImVec2(view_x1, m.row_h));
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) picked = t;
+        if (pressed && ImGui::IsMouseReleased(ImGuiMouseButton_Middle)) close = t;
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+            s_bar.ctx_id = t->id;
+            s_bar.open_ctx = true;
+        }
+        tab_tooltip(t);
+        drag_reorder(t, i, n, &move, &move_to);
+        if (s_bar.cur_count < TAB_MAX) s_bar.cur[s_bar.cur_count++] = { t->id, s.x0, s.x1 };
+
+        s.show_close = (t == act || s.hovered) && s.w >= m.pad_l + m.close * 2.0f;
+        if (s.show_close) {
+            ImGui::SetCursorScreenPos(ImVec2(s.x1 - m.pad_r - m.close, roundf(m.cy - m.close * 0.5f)));
+            if (ImGui::InvisibleButton("##close", ImVec2(m.close, m.close))) close = t;
+            s.close_hovered = ImGui::IsItemHovered();
+            s.close_held = ImGui::IsItemActive();
+            char keys[32], tip[48];
+            snprintf(tip, sizeof(tip), "Close (%s)", hotkey_name(ACMD_CLOSE_TAB, keys, sizeof(keys)));
+            theme_help(tip);
+        }
+        ImGui::PopID();
+    }
+    draw_tabs(dl, m, n, act, dim_all);
+    ImGui::PopID();
+    ImGui::PopClipRect();
+
+    // Overflow chevrons, then "+" (right after the tabs, or at the right end of the strip once they overflow).
+    const f32 btn_h = m.row_h - m.top - ui_px(4.0f), btn_y = roundf(m.cy - btn_h * 0.5f);
+    if (dim_all) ImGui::PushStyleColor(ImGuiCol_Text, g_pal.text_dim);
+    f32 x = overflow ? view_x1 : strip_x0 + total;
+    if (overflow) {
+        ImGui::SetCursorScreenPos(ImVec2(x, btn_y));
+        ImGui::BeginDisabled(s_bar.scroll <= 0.0f);
+        if (ui_icon_button("##scroll_left", UI_ICON_LEFT, ImVec2(arrow_w, btn_h), ui_px(8.0f))) s_bar.scroll -= view_w * 0.6f;
+        ImGui::EndDisabled();
+        ImGui::SetCursorScreenPos(ImVec2(x + arrow_w, btn_y));
+        ImGui::BeginDisabled(s_bar.scroll >= total - view_w);
+        if (ui_icon_button("##scroll_right", UI_ICON_RIGHT, ImVec2(arrow_w, btn_h), ui_px(8.0f))) s_bar.scroll += view_w * 0.6f;
+        ImGui::EndDisabled();
+        x += arrow_w * 2.0f;
+    }
+    ImGui::SetCursorScreenPos(ImVec2(x + plus_gap, roundf(m.cy - plus_w * 0.5f)));
+    if (ui_icon_button("##new_tab", UI_ICON_PLUS, ImVec2(plus_w, plus_w), ui_px(11.0f))) s_bar.open_menu = true;
+    if (dim_all) ImGui::PopStyleColor();
+    const ImVec2 plus_min = ImGui::GetItemRectMin(), plus_max = ImGui::GetItemRectMax();
+    s_bar.menu_anchor = ImVec2(plus_max.x, m.row_h + ui_px(2.0f));
+    s_bar.menu_left = plus_min.x;
+    char keys[32], tip[64];
+    snprintf(tip, sizeof(tip), "New tab (%s: default shell)", hotkey_name(ACMD_NEW_TAB, keys, sizeof(keys)));
+    theme_help(tip);
+    // Tabs, chevrons and "+" take clicks; the rest of the row drags the window.
+    titlebar_add_item(ImVec2(strip_x0, m.top), ImVec2(plus_max.x, m.row_h));
+
+    memcpy(s_bar.prev, s_bar.cur, sizeof(TabRect) * s_bar.cur_count);
+    s_bar.prev_count = s_bar.cur_count;
+    if (move) tabs_move(move, move_to);
+    if (picked && picked != tabs_active()) tabs_activate(picked);
+    if (close) tabs_close(close);
+    s_bar.seen_active_id = tabs_active() ? tabs_active()->id : 0;
 
     newtab_menu();
     context_menu();
     rename_popup();
-    ImGui::EndChild();
 
-    // Settings, left of the caption buttons: a flat full-height button like them, with a larger glyph.
-    ImGui::SetCursorPos(ImVec2(gear_x, 0.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
-    if (dim_all) ImGui::PushStyleColor(ImGuiCol_Text, g_pal.on_surface_variant);
-    ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.35f);
-    const bool gear = ImGui::Button("\xE2\x9A\x99##settings", ImVec2(gear_w, row_h));
-    ImGui::PopFont();
-    if (dim_all) ImGui::PopStyleColor();
-    ImGui::PopStyleVar(3);
+    // Settings, left of the caption buttons: a flat full-height button like them.
+    if (caption_style_button("##settings", UI_ICON_GEAR, ImVec2(gear_x, 0.0f), ImVec2(gear_w, m.row_h), ui_px(16.0f), dim_all))
+        settings_ui_open(SETTINGS_GENERAL);
     titlebar_add_item(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
-    if (gear) settings_ui_open(SETTINGS_GENERAL);
-    char keys[32], tip[64];
     snprintf(tip, sizeof(tip), "Settings (%s)", hotkey_name(ACMD_SETTINGS, keys, sizeof(keys)));
     theme_help(tip);
 
-    titlebar_draw(ImGui::GetWindowDrawList());
-    ImGui::SetCursorPos(ImVec2(0.0f, row_h));
+    titlebar_draw(dl);
+    ImGui::SetCursorPos(ImVec2(0.0f, m.row_h));
 }
 
 void tabbar_draw_overlays() {
@@ -399,14 +571,16 @@ void tabbar_draw_overlays() {
     }
     app_wake_in(s_bar.toast_until - now);
     const ImGuiViewport* vp = ImGui::GetMainViewport();
-    const f32 pad = 12.0f * theme_scale();
+    const f32 pad = ui_px(16.0f);
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x - pad, vp->WorkPos.y + vp->WorkSize.y - pad), ImGuiCond_Always,
                             ImVec2(1.0f, 1.0f));
-    ImGui::SetNextWindowBgAlpha(0.96f);
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_AlwaysAutoResize |
                                    ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoSavedSettings;
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, g_pal.container);
-    if (ImGui::Begin("##toast", nullptr, flags)) ImGui::TextUnformatted(s_bar.toast);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(ui_px(14.0f), ui_px(10.0f)));
+    if (ImGui::Begin("##toast", nullptr, flags)) {
+        ui_window_shadow();
+        ImGui::TextUnformatted(s_bar.toast);
+    }
     ImGui::End();
-    ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
 }

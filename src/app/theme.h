@@ -1,26 +1,28 @@
 #pragma once
-// UI theme (ImGui style, fonts, palette) trimmed from peregrine-decomp's theme.*: Follow Windows / Light / Dark.
-// Owner: agent D (app shell); others read g_fonts / g_pal.
+// UI theme (DESIGN.md §8): two palettes, Light and Dark ("Follow Windows" picks one), the ImGui style built from
+// them, and the fonts. Custom-drawn widgets (ui_draw.h) read g_pal directly.
 #include "core/types.h"
 #include "imgui.h"
 
 struct ThemeFonts {
     ImFont* regular;    // Inter Regular (embedded), Segoe UI fallback
+    ImFont* semibold;   // Segoe UI Semibold (headings), else = regular
     ImFont* mono;       // Cascadia Mono, Consolas fallback (+ merged symbol / emoji fallbacks)
 };
 extern ThemeFonts g_fonts;
 
+// One neutral ramp + one accent per mode.
 struct Palette {
-    ImVec4 page;                // window background behind the tab bar
-    ImVec4 surface;             // popups / settings window
-    ImVec4 on_surface, on_surface_variant;
-    ImVec4 outline;
-    ImVec4 primary, on_primary; // accent
-    ImVec4 error, warn, ok;     // admin tabs use error
-    // Added by agent D:
-    ImVec4 container;           // input frames, raised areas
-    ImVec4 outline_variant;     // decorative lines (separators)
-    ImVec4 primary_container;   // selected rows, subtle accent fills
+    ImVec4 page;            // title row, main window background
+    ImVec4 surface;         // popups, menus, settings, dialogs
+    ImVec4 field;           // inputs, combos, secondary buttons
+    ImVec4 border;          // 1 px hairlines: window / popup / field outlines, separators
+    ImVec4 border_strong;   // unchecked checkbox / radio outlines, hovered fields
+    ImVec4 hover, press;    // translucent overlays for hovered / pressed (and selected) items, any background
+    ImVec4 text, text_dim;  // primary / secondary text
+    ImVec4 accent, on_accent;
+    ImVec4 error, warn, ok; // error also marks admin tabs
+    ImVec4 shadow;          // popup / dialog shadow color (alpha = strength)
 };
 extern Palette g_pal;
 
@@ -35,7 +37,5 @@ void theme_system_changed();            // WM_SETTINGCHANGE "ImmersiveColorSet"
 bool theme_is_dark();
 void theme_bg_rgb(f32 out[3]);          // page color (clear color / window class brush)
 void theme_help(const char* text);      // tooltip for the item just drawn
-
-// Added by agent D:
 f32 theme_scale();                      // DPI scale last passed to theme_apply_style
 ImVec4 theme_mix(ImVec4 a, ImVec4 b, f32 t);
