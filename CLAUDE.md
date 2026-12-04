@@ -43,9 +43,13 @@ directory. C++ / CMake / clang-cl, Dear ImGui (Win32 + D3D11) for the GUI. Archi
   `cmake --build --preset release -- -j 6` (or `debug`). Keep both presets warning-free.
 - Tests: `build/release/sane-term-tests.exe [filter] [-v]`. Must pass before committing finished work. Tests that
   start processes use only non-elevated ones (never trigger a UAC prompt from a test or script).
-- GUI: `build/release/sane-term.exe`. Dev flags (DESIGN.md §9): `--ini none|<file>`, `--type "<text>"`,
-  `--shot <png> --after <ms>`, `--exit-after <ms>`, `--profile <id> [--admin] [--dir <path>]`. Always pass
-  `--ini none` (or a scratch file) in scripted runs so the user's settings are never touched.
+- GUI: `build/release/sane-term.exe`. Dev flags (DESIGN.md §9): `--type "<text>"`, `--shot <png> --after <ms>`,
+  `--exit-after <ms>`, `--open <what>`, `--tabs N`, `--fake-admin N`, `--look-active` work only with
+  `SANE_TERM_DEV=1` in the environment (PowerShell: `$env:SANE_TERM_DEV=1`); without it they are ignored. User
+  flags: `--ini none|<file>`, `--profile <id> [--admin] [--dir <path>]`, `--maximized`, `--theme`. Always pass
+  `--ini none` (or a scratch file) in scripted runs so the user's settings are never touched. `--type` never types
+  into an admin tab. The process denies same-user debuggers / `Stop-Process` without `-Force` (hardening.cpp): to
+  stop a GUI you started, use the handle you got from starting it (`$p.Kill()`) or `taskkill /PID`.
 - Screenshots of the GUI for checking: capture only the app window (`--shot`, PrintWindow), never the whole screen.
   Never close a sane-term window the user has open — build with the other preset if the exe is locked.
 - Don't rewrite source files through PowerShell `Get-Content` / `Set-Content` (garbles UTF-8). Use the Edit tool or

@@ -2,6 +2,7 @@
 // happens, keyboard routing to the terminal (DESIGN.md §8), dev flags (§9). Modeled on peregrine-decomp
 // src/app/main_gui.cpp.
 #include "app/app.h"
+#include "app/hardening.h"
 #include "app/hotkeys.h"
 #include "app/newtab_ui.h"
 #include "app/settings_ui.h"
@@ -19,6 +20,7 @@
 #include "term/input.h"
 #include <windows.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <shobjidl.h>
 #include <wincodec.h>
 #include <d3d11.h>
@@ -140,8 +142,45 @@ void app_quit() {
     app_wake();
 }
 
-// Contract stub (security fixes): the app-hardening agent replaces it with GetCurrentInputMessageSource tracking.
-bool app_last_input_trusted() { return true; }
+// ---- input trust (security review GUI-1 / BRK-1) -------------------------------------------------------
+//
+// Keyboard / mouse messages from the hardware (or a UIAccess app such as the on-screen keyboard) are trusted;
+// messages another process posted / sent (IMO_UNAVAILABLE) or injected with SendInput (IMO_INJECTED) are not.
+// Messages the terminal handles directly (route_key_message) carry their own trust. Messages ImGui gets act only
+// in a later frame, so an untrusted one taints every frame until ImGui's event queue no longer holds it.
+
+bool g_defer_elevation;
+
+static bool s_in_input;         // handling a keyboard / mouse message right now
+static bool s_input_trusted;    // ... and it is trusted
+static bool s_char_credit;      // dispatching the WM_CHARs TranslateMessage made from a trusted key message
+static bool s_taint_pending;    // untrusted input went to ImGui and may still be in its event queue
+static bool s_frame_taint;      // the current frame may act on such input
+
+static bool is_char_msg(UINT m) { return m == WM_CHAR || m == WM_SYSCHAR || m == WM_DEADCHAR || m == WM_SYSDEADCHAR; }
+
+static bool is_action_input(UINT m) {
+    return (m >= WM_KEYFIRST && m <= WM_KEYLAST) || (m >= WM_MOUSEFIRST && m <= WM_MOUSELAST) ||
+           (m >= WM_NCMOUSEMOVE && m <= WM_NCXBUTTONDBLCLK);
+}
+
+// The message being handled (retrieved by PeekMessage, or sent) came from real input.
+static bool message_trusted(UINT m) {
+    if (s_char_credit && is_char_msg(m) && !(InSendMessageEx(nullptr) & ISMEX_SEND)) return true;
+    INPUT_MESSAGE_SOURCE src = {};
+    if (!GetCurrentInputMessageSource(&src)) return false;
+    return src.originId == IMO_HARDWARE || src.originId == IMO_SYSTEM;
+}
+
+bool app_last_input_trusted() { return s_in_input ? s_input_trusted : !s_frame_taint; }
+
+void app_note_untrusted_input() {
+    static f64 s_last;
+    const f64 now = timer_now();
+    if (s_last != 0.0 && now - s_last < 3.0) return;
+    s_last = now;
+    tabbar_notify("Ignored input from another program (admin tab)");
+}
 
 // ---- D3D11 ---------------------------------------------------------------------------------------------
 
@@ -410,10 +449,14 @@ static u8 key_mods() {
     return m;
 }
 
-// Keyboard messages while the terminal has focus: app hotkeys first, then the terminal; never ImGui. Returns true
-// when the message was consumed (the caller then skips TranslateMessage / DispatchMessage, so no duplicate WM_CHAR).
-static bool route_key_message(const MSG& msg) {
-    if (msg.hwnd != s_hwnd || !s_term_keys) return false;
+// Untrusted input never reaches an admin tab (nor restarts one).
+static bool admin_input_refused(const Tab* t) {
+    if (!t->admin || app_last_input_trusted()) return false;
+    app_note_untrusted_input();
+    return true;
+}
+
+static bool route_key_inner(const MSG& msg) {
     switch (msg.message) {
         case WM_KEYDOWN:
         case WM_SYSKEYDOWN: {
@@ -426,11 +469,12 @@ static bool route_key_message(const MSG& msg) {
             if (!t) return false;
             const u32 st = t->state.load();
             if (st == TAB_EXITED || st == TAB_FAILED) {
-                if (mods == 0 && vk == VK_RETURN) tabs_restart(t);
+                if (mods == 0 && vk == VK_RETURN && !admin_input_refused(t)) tabs_restart(t);
                 else if (mods == 0 && vk == VK_ESCAPE) tabs_close(t);
                 return true;
             }
             if (!tab_is_live(t)) return true;
+            if (admin_input_refused(t)) return true;
             return term_view_key(t, vk, mods);
         }
         case WM_CHAR:
@@ -449,7 +493,7 @@ static bool route_key_message(const MSG& msg) {
             }
             s_high_surrogate = 0;
             Tab* t = tabs_active();
-            if (t && tab_is_live(t)) term_view_char(t, cp, mods);
+            if (t && tab_is_live(t) && !admin_input_refused(t)) term_view_char(t, cp, mods);
             return true;
         }
         case WM_DEADCHAR:
@@ -457,6 +501,45 @@ static bool route_key_message(const MSG& msg) {
             return true;
     }
     return false;
+}
+
+// Keyboard messages while the terminal has focus: app hotkeys first, then the terminal; never ImGui. Returns true
+// when the message was consumed (the caller then skips TranslateMessage / DispatchMessage, so no duplicate WM_CHAR).
+static bool route_key_message(const MSG& msg) {
+    if (msg.hwnd != s_hwnd || !s_term_keys) return false;
+    const bool in = s_in_input, trusted = s_input_trusted;
+    s_in_input = true;
+    s_input_trusted = message_trusted(msg.message);
+    const bool r = route_key_inner(msg);
+    s_in_input = in;
+    s_input_trusted = trusted;
+    return r;
+}
+
+static bool chars_pending() {
+    MSG m;
+    return PeekMessageW(&m, s_hwnd, WM_CHAR, WM_DEADCHAR, PM_NOREMOVE | PM_NOYIELD) ||
+           PeekMessageW(&m, s_hwnd, WM_SYSCHAR, WM_SYSDEADCHAR, PM_NOREMOVE | PM_NOYIELD);
+}
+
+// One queued message: the terminal's key routing, else TranslateMessage + DispatchMessage. The character messages
+// TranslateMessage posts for a trusted key message are handled right away, credited with its trust (whatever
+// source Windows reports for them); character messages that were already queued before don't get the credit.
+static void dispatch_message(MSG& msg) {
+    if (!s_dev.scripted && route_key_message(msg)) return;      // scripted runs: wnd_proc drops all user input
+    const UINT m = msg.message;
+    const bool key = msg.hwnd == s_hwnd && (m == WM_KEYDOWN || m == WM_KEYUP || m == WM_SYSKEYDOWN || m == WM_SYSKEYUP);
+    const bool credit = key && message_trusted(m) && !chars_pending();
+    TranslateMessage(&msg);
+    DispatchMessageW(&msg);
+    if (!credit) return;
+    MSG c;
+    while (PeekMessageW(&c, s_hwnd, WM_CHAR, WM_DEADCHAR, PM_REMOVE | PM_NOYIELD) ||
+           PeekMessageW(&c, s_hwnd, WM_SYSCHAR, WM_SYSDEADCHAR, PM_REMOVE | PM_NOYIELD)) {
+        s_char_credit = true;
+        if (s_dev.scripted || !route_key_message(c)) DispatchMessageW(&c);
+        s_char_credit = false;
+    }
 }
 
 // ImGui_ImplWin32_ProcessKeyEventsWorkarounds() only reconciles Left/Right Shift and Win. Release any modifier ImGui
@@ -484,7 +567,48 @@ static void sync_modifier_keys() {
     if (io.KeySuper && !super) io.AddKeyEvent(ImGuiMod_Super, false);
 }
 
+// WM_DPICHANGED's suggested rect when it looks sane (lp 0: not to be trusted), else the current rect scaled; null
+// when maximized (Windows places it).
+static const RECT* dpi_suggested_rect(HWND hwnd, LPARAM lp, f32 old_scale, f32 new_scale, RECT* own) {
+    if (lp) {
+        const RECT* r = (const RECT*)lp;
+        const LONG w = r->right - r->left, h = r->bottom - r->top;
+        if (w > 0 && h > 0 && w < 65536 && h < 65536 && MonitorFromRect(r, MONITOR_DEFAULTTONULL)) return r;
+    }
+    if (IsZoomed(hwnd) || !GetWindowRect(hwnd, own) || old_scale <= 0.0f) return nullptr;
+    const f32 k = new_scale / old_scale;
+    own->right = own->left + (LONG)((f32)(own->right - own->left) * k + 0.5f);
+    own->bottom = own->top + (LONG)((f32)(own->bottom - own->top) * k + 0.5f);
+    return own;
+}
+
+// Mouse-move position for ImGui: the real cursor (client or screen coordinates as the message has them), so a
+// posted move can't put ImGui's mouse over something the next real click would hit.
+static LPARAM real_cursor_lparam(HWND hwnd, UINT msg) {
+    POINT pt = {};
+    GetCursorPos(&pt);
+    if (msg == WM_MOUSEMOVE) ScreenToClient(hwnd, &pt);
+    return MAKELPARAM((i16)pt.x, (i16)pt.y);
+}
+
+static LRESULT wnd_proc_inner(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
+
 static LRESULT WINAPI wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (!is_action_input(msg)) return wnd_proc_inner(hwnd, msg, wp, lp);
+    const bool in = s_in_input, trusted = s_input_trusted;
+    s_in_input = true;
+    s_input_trusted = message_trusted(msg);
+    if (!s_input_trusted) {
+        if (msg == WM_MOUSEMOVE || msg == WM_NCMOUSEMOVE) lp = real_cursor_lparam(hwnd, msg);
+        else s_taint_pending = true;
+    }
+    const LRESULT r = wnd_proc_inner(hwnd, msg, wp, lp);
+    s_in_input = in;
+    s_input_trusted = trusted;
+    return r;
+}
+
+static LRESULT wnd_proc_inner(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (s_dev.scripted && is_user_input(msg)) return DefWindowProcW(hwnd, msg, wp, lp);
     // Ctrl+wheel zooms the terminal font instead of scrolling (before ImGui sees the wheel).
     if (msg == WM_MOUSEWHEEL && (GET_KEYSTATE_WPARAM(wp) & MK_CONTROL)) {
@@ -521,10 +645,17 @@ static LRESULT WINAPI wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_DPICHANGED: {
-            s_dpi_scale = HIWORD(wp) / 96.0f;
+            // Sent by the system from this thread (a posted copy is dropped in the loop). A copy sent from another
+            // thread / process is answered from the window's real DPI and rect, never from wp / lp.
+            const bool foreign = (InSendMessageEx(nullptr) & ISMEX_SEND) != 0;
+            UINT dpi = foreign ? 0 : HIWORD(wp);
+            if (dpi < 48 || dpi > 960) dpi = GetDpiForWindow(hwnd);
+            const f32 old_scale = s_dpi_scale;
+            s_dpi_scale = dpi / 96.0f;
             s_dpi_changed = true;
-            const RECT* r = (const RECT*)lp;
-            SetWindowPos(hwnd, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
+            RECT own;
+            if (const RECT* r = dpi_suggested_rect(hwnd, foreign ? 0 : lp, old_scale, s_dpi_scale, &own))
+                SetWindowPos(hwnd, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
             update_window_icons(hwnd);
             return 0;
         }
@@ -642,8 +773,8 @@ static void decode_type_text(const char* s) {
 static void tick_timers(f64 now, bool occluded) {
     if (s_dev.type_len) {
         Tab* t = tabs_find(s_dev.type_tab);
-        if (!t || (t->state.load() != TAB_STARTING && t->state.load() != TAB_RUNNING)) {
-            s_dev.type_len = 0;     // the tab is gone or its process ended
+        if (!t || t->admin || (t->state.load() != TAB_STARTING && t->state.load() != TAB_RUNNING)) {
+            s_dev.type_len = 0;     // the tab is gone, its process ended, or it is an admin tab (never typed into)
         } else if (t->state.load() == TAB_RUNNING && t->had_output.load()) {
             if (s_dev.type_at == 0.0) {
                 s_dev.type_at = now + 0.3;
@@ -670,23 +801,72 @@ struct StartTab {
 };
 }  // namespace
 
-static void parse_args(int argc, wchar_t** argv, StartTab* st) {
+// Dev flags (DESIGN.md §9) only work with SANE_TERM_DEV=1 in the environment; otherwise they are ignored.
+static bool s_dev_env;
+
+static bool dev_env() {
+    wchar_t v[8];
+    const DWORD n = GetEnvironmentVariableW(L"SANE_TERM_DEV", v, ARRAY_COUNT(v));
+    return n > 0 && n < ARRAY_COUNT(v) && !wcscmp(v, L"1");
+}
+
+// Dev-only flags and whether they take a value.
+static bool is_dev_flag(const wchar_t* a, bool* takes_value) {
+    static const wchar_t* const VALUE[] = { L"--type", L"--shot", L"--after", L"--exit-after", L"--open", L"--tabs", L"--fake-admin" };
+    *takes_value = true;
+    for (const wchar_t* f : VALUE)
+        if (!wcscmp(a, f)) return true;
+    *takes_value = false;
+    return !wcscmp(a, L"--look-active");
+}
+
+// Absolute path; false when it can't be made or doesn't fit (never a silent fallback to something else).
+static bool full_path(const wchar_t* in, wchar_t* out, u32 cap) {
+    const DWORD n = GetFullPathNameW(in, cap, out, nullptr);
+    if (n > 0 && n < cap) return true;
+    out[0] = 0;
+    return false;
+}
+
+// Start-up failure: a message box, or in dev runs a line on the parent's console (scripts don't hang on a box).
+static int fail_start(const wchar_t* text) {
+    if (s_dev_env) {
+        if (AttachConsole(ATTACH_PARENT_PROCESS)) {
+            DWORD n = 0;
+            HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
+            WriteConsoleW(err, L"sane-term: ", 11, &n, nullptr);
+            WriteConsoleW(err, text, (DWORD)wcslen(text), &n, nullptr);
+            WriteConsoleW(err, L"\r\n", 2, &n, nullptr);
+        }
+    } else {
+        MessageBoxW(nullptr, text, L"sane-term", MB_ICONERROR);
+    }
+    return 2;
+}
+
+// Returns null, or the error text for fail_start.
+static const wchar_t* parse_args(int argc, wchar_t** argv, StartTab* st) {
     auto ms_arg = [](const wchar_t* s) { return _wtoi(s) > 0 ? _wtoi(s) / 1000.0 : 0.0; };
     f64 after = 1.0, exit_after = 0.0;
     bool shot = false;
     for (int i = 1; i < argc; ++i) {
         const wchar_t* a = argv[i];
         const bool has_value = i + 1 < argc;
+        bool dev_value = false;
+        if (!s_dev_env && is_dev_flag(a, &dev_value)) {
+            if (dev_value && has_value) ++i;
+            continue;
+        }
         if (!wcscmp(a, L"--ini") && has_value) {
             ++i;
             if (!_wcsicmp(argv[i], L"none")) s_ini_none = true;
-            else GetFullPathNameW(argv[i], MAX_PATH, s_ini_path, nullptr);
+            else if (!full_path(argv[i], s_ini_path, ARRAY_COUNT(s_ini_path))) return L"--ini: invalid or too long path.";
         } else if (!wcscmp(a, L"--type") && has_value) {
             char text[sizeof(s_dev.type_text)];
             utf8_from_wide(text, sizeof(text), argv[++i]);
             decode_type_text(text);
         } else if (!wcscmp(a, L"--shot") && has_value) {
-            GetFullPathNameW(argv[++i], MAX_PATH, s_dev.shot_path, nullptr);
+            if (!full_path(argv[++i], s_dev.shot_path, ARRAY_COUNT(s_dev.shot_path))) return L"--shot: invalid or too long path.";
             shot = true;
         } else if (!wcscmp(a, L"--after") && has_value) {
             after = ms_arg(argv[++i]);
@@ -698,7 +878,14 @@ static void parse_args(int argc, wchar_t** argv, StartTab* st) {
         } else if (!wcscmp(a, L"--admin")) {
             st->admin = st->admin_given = true;
         } else if (!wcscmp(a, L"--dir") && has_value) {
-            utf8_from_wide(st->dir, sizeof(st->dir), argv[++i]);
+            // Absolute now: the working directory changes right after parsing. %VARS% are expanded later.
+            const wchar_t* d = argv[++i];
+            wchar_t full[CFG_PATH_MAX];
+            if (!wcschr(d, L'%')) {
+                if (!full_path(d, full, ARRAY_COUNT(full))) return L"--dir: invalid or too long path.";
+                d = full;
+            }
+            utf8_from_wide(st->dir, sizeof(st->dir), d);
         } else if (!wcscmp(a, L"--open") && has_value) {
             utf8_from_wide(s_dev.open, sizeof(s_dev.open), argv[++i]);
         } else if (!wcscmp(a, L"--maximized")) {
@@ -720,6 +907,24 @@ static void parse_args(int argc, wchar_t** argv, StartTab* st) {
     if (exit_after > 0.0) s_dev.exit_at = t0 + exit_after;
     s_dev.scripted = shot || exit_after > 0.0;
     if (!s_dev.scripted) s_dev.look_active = false;
+    return nullptr;
+}
+
+// The process's working directory is never the launch directory (security review CFG-3): children with a bare
+// program name would otherwise be searched there, and tabs without a valid directory would start there.
+// The GUI: the user's profile folder. The broker (runs elevated): System32.
+static void set_safe_cwd(bool broker) {
+    wchar_t dir[MAX_PATH];
+    if (!broker) {
+        PWSTR home = nullptr;
+        static const GUID PROFILE = { 0x5E6C858F, 0x0E22, 0x4760, { 0x9A, 0xFE, 0xEA, 0x33, 0x17, 0xB6, 0x71, 0x73 } };    // FOLDERID_Profile
+        const bool ok = SUCCEEDED(SHGetKnownFolderPath(PROFILE, KF_FLAG_DEFAULT, nullptr, &home)) && home &&
+                        SetCurrentDirectoryW(home);
+        CoTaskMemFree(home);
+        if (ok) return;
+    }
+    const UINT n = GetSystemDirectoryW(dir, ARRAY_COUNT(dir));
+    if (n > 0 && n < ARRAY_COUNT(dir)) SetCurrentDirectoryW(dir);
 }
 
 // The configured start-up tabs in order (unknown profile → the default one), the first one active. Returns it, or
@@ -754,18 +959,27 @@ static void open_start_tabs(const StartTab* st) {
 }
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
+    harden_dll_search();
+    harden_process();
     int argc = 0;
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    for (int i = 1; argv && i < argc; ++i)
-        if (!wcscmp(argv[i], L"--pty-broker")) return pty_broker_main(argc, argv);
+    for (int i = 1; argv && i < argc; ++i) {
+        if (!wcscmp(argv[i], L"--pty-broker")) {
+            set_safe_cwd(true);
+            return pty_broker_main(argc, argv);
+        }
+    }
+
+    s_dev_env = dev_env();
+    static StartTab start;      // big: not on the stack
+    const wchar_t* arg_error = argv ? parse_args(argc, argv, &start) : nullptr;
+    if (argv) LocalFree(argv);
+    if (arg_error) return fail_start(arg_error);
+    set_safe_cwd(false);
 
     ImGui_ImplWin32_EnableDpiAwareness();
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     s_elevated = pty_process_elevated();
-
-    static StartTab start;      // big: not on the stack
-    if (argv) parse_args(argc, argv, &start);
-    if (argv) LocalFree(argv);
 
     // Config: --ini <file> | none, else the default location.
     if (s_ini_none) {
@@ -803,10 +1017,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     const bool use_placement = initial_rect(&rect, &maximized);
     s_hwnd = CreateWindowW(wc.lpszClassName, L"sane-term", WS_OVERLAPPEDWINDOW, rect.left, rect.top, rect.right - rect.left,
                            rect.bottom - rect.top, nullptr, nullptr, inst, nullptr);
-    if (!s_hwnd || !create_device(s_hwnd)) {
-        MessageBoxW(nullptr, L"Failed to create a Direct3D 11 device.", L"sane-term", MB_ICONERROR);
-        return 1;
-    }
+    if (!s_hwnd || !create_device(s_hwnd)) return fail_start(L"Failed to create a Direct3D 11 device.");
     update_window_icons(s_hwnd);
     style_window(s_hwnd);
     titlebar_init(s_hwnd, s_dev.scripted);
@@ -830,13 +1041,20 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     s_dpi_scale = ImGui_ImplWin32_GetDpiScaleForHwnd(s_hwnd);
     s_dpi_changed = false;
     theme_apply_style(chrome_scale());
-    ImGui_ImplWin32_Init(s_hwnd);
-    ImGui_ImplDX11_Init(s_gfx.device, s_gfx.ctx);
+    // The DX11 backend compiles its shaders here (D3DCompile); without them every frame would crash.
+    if (!ImGui_ImplWin32_Init(s_hwnd) || !ImGui_ImplDX11_Init(s_gfx.device, s_gfx.ctx) || !ImGui_ImplDX11_CreateDeviceObjects()) {
+        ShowWindow(s_hwnd, SW_HIDE);
+        return fail_start(L"Direct3D 11 initialization failed (shader compiler d3dcompiler_47.dll).");
+    }
     theme_load_fonts();
     io.FontDefault = g_fonts.regular;
 
+    // Start-up admin tabs (command line, [StartupTab] Admin=1, default admin) wait for a click / Enter before the
+    // UAC prompt (security review BRK-2): nothing outside the window can make it ask for elevation.
+    g_defer_elevation = true;
     open_start_tabs(&start);
     for (u32 i = 0; i < s_dev.extra_tabs; ++i) tabs_open_default();
+    g_defer_elevation = false;
     // Dev (screenshots of the admin marker): only in scripted runs, which ignore input, so the flag is never acted on.
     if (s_dev.scripted && s_dev.fake_admin && s_dev.fake_admin <= tabs_count()) tabs_at(s_dev.fake_admin - 1)->admin = true;
     update_title();
@@ -857,10 +1075,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
                 woke = true;
                 continue;
             }
-            if (!route_key_message(msg)) {
-                TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
+            if (msg.message == WM_DPICHANGED) continue;     // only ever sent by the system; a posted one is forged
+            dispatch_message(msg);
             last_input = timer_now();
         }
         s_wake_posted = false;      // output fed after this point posts a new wake-up
@@ -906,7 +1122,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         ImGui_ImplDX11_NewFrame();
         ImGui_ImplWin32_NewFrame();
         sync_modifier_keys();
+        s_frame_taint = s_taint_pending;
         ImGui::NewFrame();
+        if (ImGui::GetCurrentContext()->InputEventsQueue.Size == 0) s_taint_pending = false;     // all consumed
         draw_frame();
         ImGui::Render();
         f32 clear[4] = { 0, 0, 0, 1 };

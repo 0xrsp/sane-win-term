@@ -62,10 +62,19 @@ void app_zoom(i32 steps) {
     app_config_changed();
 }
 
+// Commands that start an elevated session or write into an admin tab need trusted input (app.h).
+static bool refused(bool admin) {
+    if (!admin || app_last_input_trusted()) return false;
+    app_note_untrusted_input();
+    return true;
+}
+
 bool hotkeys_run(u8 cmd, u8 arg) {
     Tab* t = tabs_active();
     switch (cmd) {
-        case ACMD_NEW_TAB: tabs_open_default(); return true;
+        case ACMD_NEW_TAB:
+            if (!refused(g_config.default_admin)) tabs_open_default();
+            return true;
         case ACMD_NEW_TAB_DIALOG: newtab_dialog_open(); return true;
         case ACMD_SETTINGS: settings_ui_open(SETTINGS_GENERAL); return true;
         case ACMD_FONT_BIGGER: app_zoom(1); return true;
@@ -78,7 +87,9 @@ bool hotkeys_run(u8 cmd, u8 arg) {
     const i32 idx = tabs_index_of(t);
     switch (cmd) {
         case ACMD_CLOSE_TAB: tabs_close(t); return true;
-        case ACMD_DUPLICATE_TAB: tabs_duplicate(t); return true;
+        case ACMD_DUPLICATE_TAB:
+            if (!refused(t->admin)) tabs_duplicate(t);
+            return true;
         case ACMD_NEXT_TAB: tabs_activate(tabs_at((u32)(idx + 1) % n)); return true;
         case ACMD_PREV_TAB: tabs_activate(tabs_at((u32)(idx + (i32)n - 1) % n)); return true;
         case ACMD_GOTO_TAB:
@@ -92,7 +103,7 @@ bool hotkeys_run(u8 cmd, u8 arg) {
             if (term_view_has_selection(t)) term_view_copy(t);
             return true;
         case ACMD_PASTE:
-            if (tab_is_live(t)) term_view_paste(t);
+            if (tab_is_live(t) && !refused(t->admin)) term_view_paste(t);
             return true;
         case ACMD_SELECT_ALL: term_view_select_all(t); return true;
         case ACMD_SCROLL_PAGE_UP: term_view_scroll_page(t, 1); return true;

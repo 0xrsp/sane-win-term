@@ -19,6 +19,10 @@ add_library(st_flags INTERFACE)
 target_compile_options(st_flags INTERFACE /EHs-c- /GR- /clang:-march=x86-64-v2 /clang:-mtune=generic /utf-8 /Zc:__cplusplus)
 target_compile_definitions(st_flags INTERFACE
     _HAS_EXCEPTIONS=0 WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS)
+# Hardening: Control Flow Guard, CET shadow-stack compatible, static imports from System32 only
+# (LOAD_LIBRARY_SEARCH_SYSTEM32), reproducible output (no timestamps).
+target_compile_options(st_flags INTERFACE /guard:cf /Brepro)
+target_link_options(st_flags INTERFACE /guard:cf /CETCOMPAT /DEPENDENTLOADFLAG:0x800 /Brepro)
 
 add_library(st_warnings INTERFACE)
 target_compile_options(st_warnings INTERFACE /W4 -Wno-missing-field-initializers -Wno-unused-parameter)
@@ -34,6 +38,7 @@ add_library(imgui STATIC
     ${IMGUI_DIR}/backends/imgui_impl_dx11.cpp)
 target_include_directories(imgui SYSTEM PUBLIC ${IMGUI_DIR} ${IMGUI_DIR}/backends)
 target_compile_definitions(imgui PUBLIC IMGUI_DISABLE_OBSOLETE_FUNCTIONS IMGUI_DISABLE_DEMO_WINDOWS IMGUI_USE_WCHAR32)
+target_compile_definitions(imgui PRIVATE IMGUI_IMPL_WIN32_DISABLE_GAMEPAD)    # no LoadLibrary of xinput
 target_compile_options(imgui PRIVATE /W0)
 target_link_libraries(imgui PRIVATE st_flags)
 
@@ -65,6 +70,10 @@ file(GLOB ST_GUI_SRC CONFIGURE_DEPENDS src/app/*.cpp)
 add_executable(sane-term WIN32 ${ST_GUI_SRC} src/app/gui.rc)
 target_link_libraries(sane-term PRIVATE sane_core imgui st_flags st_warnings d3d11 dxgi dwmapi comdlg32 shell32 ole32 windowscodecs)
 target_link_options(sane-term PRIVATE /MANIFEST:NO)
+# GUI-only DLLs load on first use, after wWinMain restricted the DLL search (hardening.cpp): the --pty-broker mode
+# never loads them.
+target_link_options(sane-term PRIVATE /DELAYLOAD:d3d11.dll /DELAYLOAD:dwmapi.dll /DELAYLOAD:d3dcompiler_47.dll)
+target_link_libraries(sane-term PRIVATE delayimp)
 
 # Tests (console runner; links the core only, never the GUI).
 file(GLOB ST_TEST_SRC CONFIGURE_DEPENDS tests/*.cpp)
