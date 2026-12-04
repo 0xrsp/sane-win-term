@@ -59,8 +59,9 @@ warning-free, static CRT. Dear ImGui (v1.93.1-docking, vendored) is built with `
 scalar can be a glyph. Inter Regular is embedded as an `RCDATA` resource (`src/app/gui.rc`); the terminal font comes
 from `%WINDIR%\Fonts` (Cascadia Mono → Consolas).
 
-The app icon is deliberately simple pixel art: a near-black tile with a 1 px grey edge (visible on a dark taskbar),
-a white chunky S and a green underscore cursor. `tools/gen_icon.py` (Python 3, stdlib only) holds it as a 16 px
+The app icon is deliberately simple pixel art: a square, borderless black terminal window wider than tall (16 × 12
+in the 16 grid) with a gray header, three monochrome window-control dots at the top right, and mock terminal text
+(white prompt lines with green prompt markers, gray output lines). `tools/gen_icon.py` (Python 3, stdlib only) holds it as a 16 px
 master grid plus the same drawing at 20 px for 125 %; every size is a nearest-neighbor integer scale of the largest
 grid that divides it (24 = the 20 grid with a 2 px transparent margin). It writes `src/app/sane-term.ico` (16–256 px
 PNG entries, incl. the 125 % / 150 % sizes 20 / 40 / 24 / 48), `assets/icon.svg` (the 16 grid) and

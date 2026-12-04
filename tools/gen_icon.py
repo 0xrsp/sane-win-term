@@ -1,8 +1,10 @@
 """Generates the sane-term app icon from the pixel-art grids below (single source of truth).
 
-One design: a dark terminal tile with a chunky S and a cursor block. GRID_16 is the master (svg, 16/32/48/64/128/256);
-GRID_20 is the same drawing for 125 % DPI (20/40). Each size is a nearest-neighbor integer scale of the largest grid
-that divides it; 24 (150 %) is the 20 grid centered with a transparent margin, so no size is ever resampled.
+One design: a square, borderless black terminal window (4:3-ish, wider than tall) with a gray header, three
+monochrome window-control dots at the top right, and mock terminal text (white prompt lines with green prompt
+markers, gray output lines). GRID_16 is the master (svg, 16/32/48/64/128/256); GRID_20 is the same drawing for
+125 % DPI (20/40). Each size is a nearest-neighbor integer scale of the largest grid that divides it; 24 (150 %) is
+the 20 grid centered with a transparent margin, so no size is ever resampled.
 Writes assets/icon.svg, assets/icon-256.png and src/app/sane-term.ico (PNG entries).
 Run from anywhere with `python -I tools/gen_icon.py`; `--preview <dir>` also writes inspection images.
 Stdlib only.
@@ -16,52 +18,54 @@ import zlib
 # char -> RGBA
 PALETTE = {
     '.': (0, 0, 0, 0),             # transparent
-    'o': (0x4A, 0x4A, 0x4A, 255),  # tile edge (keeps the tile visible on a dark taskbar)
-    'k': (0x16, 0x16, 0x16, 255),  # tile
-    'S': (0xF2, 0xF2, 0xF2, 255),  # letter S
-    'c': (0x4E, 0xC9, 0x7A, 255),  # cursor
+    'H': (0x2B, 0x2B, 0x2B, 255),  # header
+    'd': (0x8C, 0x8C, 0x8C, 255),  # window-control dots
+    'K': (0x0D, 0x0D, 0x0D, 255),  # window body
+    'W': (0xF2, 0xF2, 0xF2, 255),  # prompt text
+    't': (0x8C, 0x8C, 0x8C, 255),  # output text
+    'C': (0x4E, 0xC9, 0x7A, 255),  # prompt marker
 }
 
 GRID_16 = [
-    ".oooooooooooooo.",
-    "okkkkkkkkkkkkkko",
-    "okkkkkkkkkkkkkko",
-    "okkkSSSSSkkkkkko",
-    "okkSSSSSSkkkkkko",
-    "okkSSkkkkkkkkkko",
-    "okkSSkkkkkkkkkko",
-    "okkSSSSSkkkkkkko",
-    "okkkSSSSSkkkkkko",
-    "okkkkkkSSkkkkkko",
-    "okkkkkkSSkkkkkko",
-    "okkSSSSSSkccckko",
-    "okkSSSSSkkccckko",
-    "okkkkkkkkkkkkkko",
-    "okkkkkkkkkkkkkko",
-    ".oooooooooooooo.",
+    "................",
+    "................",
+    "HHHHHHHHHHHHHHHH",
+    "HHHHHHHHHdHdHdHH",
+    "HHHHHHHHHHHHHHHH",
+    "KKKKKKKKKKKKKKKK",
+    "KCKWWWWKWWWKKKKK",
+    "KKKKKKKKKKKKKKKK",
+    "KttttKtttttKttKK",
+    "KKKKKKKKKKKKKKKK",
+    "KtttKttttttKKKKK",
+    "KKKKKKKKKKKKKKKK",
+    "KCKWWKWWKKKKKKKK",
+    "KKKKKKKKKKKKKKKK",
+    "................",
+    "................",
 ]
 
 GRID_20 = [
-    ".oooooooooooooooooo.",
-    "okkkkkkkkkkkkkkkkkko",
-    "okkkkkkkkkkkkkkkkkko",
-    "okkkkkkkkkkkkkkkkkko",
-    "okkkkSSSSSSSkkkkkkko",
-    "okkkSSSSSSSSkkkkkkko",
-    "okkkSSkkkkkkkkkkkkko",
-    "okkkSSkkkkkkkkkkkkko",
-    "okkkSSkkkkkkkkkkkkko",
-    "okkkSSSSSSSkkkkkkkko",
-    "okkkkSSSSSSSkkkkkkko",
-    "okkkkkkkkkSSkkkkkkko",
-    "okkkkkkkkkSSkkkkkkko",
-    "okkkkkkkkkSSkkkkkkko",
-    "okkkSSSSSSSSkccckkko",
-    "okkkSSSSSSSkkccckkko",
-    "okkkkkkkkkkkkkkkkkko",
-    "okkkkkkkkkkkkkkkkkko",
-    "okkkkkkkkkkkkkkkkkko",
-    ".oooooooooooooooooo.",
+    "....................",
+    "....................",
+    "....................",
+    "HHHHHHHHHHHHHHHHHHHH",
+    "HHHHHHHHHHHHHdHdHdHH",
+    "HHHHHHHHHHHHHHHHHHHH",
+    "KKKKKKKKKKKKKKKKKKKK",
+    "KCKWWWWWKWWWWKKKKKKK",
+    "KKKKKKKKKKKKKKKKKKKK",
+    "KtttttKttttttKtttKKK",
+    "KKKKKKKKKKKKKKKKKKKK",
+    "KttttKtttttttKKKKKKK",
+    "KKKKKKKKKKKKKKKKKKKK",
+    "KtttttttKttttKttKKKK",
+    "KKKKKKKKKKKKKKKKKKKK",
+    "KCKWWWKWWKKKKKKKKKKK",
+    "KKKKKKKKKKKKKKKKKKKK",
+    "....................",
+    "....................",
+    "....................",
 ]
 
 GRIDS = {16: GRID_16, 20: GRID_20}
