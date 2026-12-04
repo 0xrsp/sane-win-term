@@ -1,4 +1,4 @@
-// Settings window (Ctrl+, / ⚙): General, Bookmarks, Profiles, Appearance. Edits g_config live and calls
+// Settings window (Ctrl+, / ⚙): General, Startup, Bookmarks, Profiles, Appearance. Edits g_config live and calls
 // app_config_changed() after every change (the app debounces saving).
 #include "app/settings_ui.h"
 #include "app/app.h"
@@ -25,9 +25,19 @@ struct DirCheck {
 };
 
 constexpr f64 DIR_CHECK_SECONDS = 2.0;
-constexpr u32 DIR_SLOT_DEFAULT = BOOKMARK_MAX;      // slots 0..BOOKMARK_MAX-1: bookmarks
+// Slots 0..BOOKMARK_MAX-1: bookmarks, then the default directory, then the start-up tabs.
+constexpr u32 DIR_SLOT_DEFAULT = BOOKMARK_MAX;
+constexpr u32 DIR_SLOT_STARTUP = BOOKMARK_MAX + 1;
+constexpr u32 DIR_SLOT_COUNT = DIR_SLOT_STARTUP + STARTUP_TAB_MAX;
 
-const char* const PAGE_NAMES[] = { "General", "Bookmarks", "Profiles", "Appearance" };
+// The start-up list as it was before "One tab with the default…" emptied it; "These tabs" brings it back while the
+// settings window stays open.
+struct StartupBackup {
+    StartupTab tabs[STARTUP_TAB_MAX];
+    u32 count;
+};
+
+const char* const PAGE_NAMES[] = { "General", "Startup", "Bookmarks", "Profiles", "Appearance" };
 
 const char* const CLOSE_LABELS[] = {
     "Close the tab",
@@ -57,8 +67,10 @@ static bool s_focus_next;
 static bool s_has_focus;
 static bool s_popup_was_open;
 static u8 s_page;
-static DirCheck s_dir_checks[BOOKMARK_MAX + 1];
+static DirCheck s_dir_checks[DIR_SLOT_COUNT];
 static char s_bookmark_status[160];
+static char s_startup_status[160];
+static StartupBackup s_startup_backup;
 
 static_assert(ARRAY_COUNT(PAGE_NAMES) == SETTINGS_APPEARANCE + 1, "one name per SettingsPage");
 
@@ -142,6 +154,13 @@ static void add_bookmark(const char* path) {
 
 static void on_pick_add_bookmark(void*, const char* path) { add_bookmark(path); }
 
+static void on_pick_startup_dir(void* user, const char* path) {
+    const u32 index = (u32)(uintptr_t)user;
+    if (index >= g_config.startup_count) return;     // the row went away meanwhile
+    str_copy(g_config.startup_tabs[index].dir, sizeof(g_config.startup_tabs[index].dir), path);
+    changed();
+}
+
 // ---- General ---------------------------------------------------------------------------------------------------
 
 static void draw_default_shell(f32 label_w, f32 fs) {
@@ -174,7 +193,8 @@ static void draw_default_shell(f32 label_w, f32 fs) {
 
     row_indent(label_w);
     if (ImGui::Checkbox("Run as administrator", &g_config.default_admin)) changed();
-    ImGui::SetItemTooltip("The start-up tab and the \"+\" button open the default shell elevated (one UAC prompt per run).");
+    ImGui::SetItemTooltip("Ctrl+Shift+T (and the start-up tab, unless the Startup page lists tabs) open the default shell "
+                          "elevated (one UAC prompt per run).");
 }
 
 static void draw_default_dir(f32 label_w) {
@@ -245,6 +265,221 @@ static void draw_general() {
     row_indent(label_w);
     if (ImGui::Checkbox("Copy on select", &g_config.copy_on_select)) changed();
     ImGui::SetItemTooltip("Copy the selection to the clipboard as soon as the mouse button is released.");
+}
+
+// ---- Startup ---------------------------------------------------------------------------------------------------
+
+static void set_startup_mode(bool list) {
+    if (!list && g_config.startup_count) {
+        s_startup_backup.count = g_config.startup_count;
+        memcpy(s_startup_backup.tabs, g_config.startup_tabs, sizeof(s_startup_backup.tabs));
+        while (g_config.startup_count) config_remove_startup_tab(&g_config, g_config.startup_count - 1);
+        changed();
+    } else if (list && !g_config.startup_count) {
+        if (s_startup_backup.count && s_startup_backup.count <= STARTUP_TAB_MAX) {
+            memcpy(g_config.startup_tabs, s_startup_backup.tabs, sizeof(g_config.startup_tabs));
+            g_config.startup_count = s_startup_backup.count;
+        } else {
+            config_add_startup_tab(&g_config, g_config.default_profile, g_config.default_admin, "");
+        }
+        changed();
+    }
+}
+
+static void use_open_tabs() {
+    const u32 n = tabs_count();
+    if (!n) return;
+    while (g_config.startup_count) config_remove_startup_tab(&g_config, g_config.startup_count - 1);
+    for (u32 i = 0; i < n; ++i) {
+        Tab* t = tabs_at(i);
+        if (!t) continue;
+        char dir[CFG_PATH_MAX];
+        tab_current_dir(t, dir, sizeof(dir));
+        if (!config_add_startup_tab(&g_config, t->profile_id, t->admin, dir)) break;
+    }
+    if (n > STARTUP_TAB_MAX)
+        snprintf(s_startup_status, sizeof(s_startup_status), "Took the first %u of %u open tabs.", STARTUP_TAB_MAX, n);
+    else
+        snprintf(s_startup_status, sizeof(s_startup_status), "Took %u open tab%s.", n, n == 1 ? "" : "s");
+    changed();
+}
+
+static void startup_shell_combo(StartupTab* s) {
+    const Profile* cur = profiles_find(&g_profiles, s->profile);
+    char preview[CFG_ID_MAX + 32];
+    if (cur) str_copy(preview, sizeof(preview), cur->name);
+    else snprintf(preview, sizeof(preview), "%s (not installed)", s->profile);
+    if (!cur) ImGui::PushStyleColor(ImGuiCol_Text, col_warn());
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    const bool open = ImGui::BeginCombo("##shell", preview, ImGuiComboFlags_HeightLarge);
+    if (!cur) {
+        ImGui::PopStyleColor();
+        if (const Profile* d = profiles_default(&g_profiles, &g_config))
+            ImGui::SetItemTooltip("Not found on this computer: %s opens instead.", d->name);
+    }
+    if (!open) return;
+    for (u32 i = 0; i < g_profiles.count; ++i) {
+        const Profile* p = &g_profiles.items[i];
+        ImGui::PushID((int)i);
+        if (ImGui::Selectable(p->name, p == cur)) {
+            str_copy(s->profile, sizeof(s->profile), p->id);
+            changed();
+        }
+        if (p == cur) ImGui::SetItemDefaultFocus();
+        ImGui::PopID();
+    }
+    ImGui::EndCombo();
+}
+
+// Directory cell: missing-folder marker, the text (empty = default directory) and a picker (default, bookmarks,
+// Browse…).
+static void startup_dir_cell(u32 i, StartupTab* s) {
+    char resolved[CFG_PATH_MAX];
+    const char* raw = s->dir[0] ? s->dir : g_config.default_dir;
+    if (!dir_exists_cached(DIR_SLOT_STARTUP + i, raw, resolved, sizeof(resolved))) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(col_error(), "!");
+        ImGui::SetItemTooltip("Folder not found: %s", resolved[0] ? resolved : "(empty)");
+        ImGui::SameLine();
+    }
+    const f32 sp = ImGui::GetStyle().ItemInnerSpacing.x;
+    ImGui::SetNextItemWidth(-(ImGui::GetFrameHeight() + sp));
+    if (ImGui::InputTextWithHint("##dir", "Default directory", s->dir, sizeof(s->dir))) changed();
+    if (!s->dir[0] || strchr(s->dir, '%')) ImGui::SetItemTooltip("%s", resolved);
+    ImGui::SameLine(0.0f, sp);
+    if (!ImGui::BeginCombo("##dirs", nullptr, ImGuiComboFlags_NoPreview | ImGuiComboFlags_PopupAlignLeft | ImGuiComboFlags_HeightLarge))
+        return;
+    char def[CFG_PATH_MAX];
+    config_resolve_dir(g_config.default_dir, def, sizeof(def));
+    if (ImGui::Selectable("Default directory", !s->dir[0])) {
+        s->dir[0] = 0;
+        changed();
+    }
+    ImGui::SameLine();
+    ImGui::TextDisabled("%s", def);
+    if (g_config.bookmark_count) ImGui::Separator();
+    for (u32 b = 0; b < g_config.bookmark_count; ++b) {
+        const Bookmark* bm = &g_config.bookmarks[b];
+        char name[CFG_NAME_MAX];
+        ImGui::PushID((int)b);
+        if (ImGui::Selectable(bookmark_label(bm, name, sizeof(name)), !strcmp(bm->path, s->dir))) {
+            str_copy(s->dir, sizeof(s->dir), bm->path);
+            changed();
+        }
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", bm->path);
+        ImGui::PopID();
+    }
+    ImGui::Separator();
+    if (ImGui::Selectable("Browse…")) app_pick_folder("Start-up tab directory", resolved, on_pick_startup_dir, (void*)(uintptr_t)i);
+    ImGui::EndCombo();
+}
+
+static void draw_startup_table() {
+    const f32 fs = ImGui::GetFontSize();
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const f32 btn_w = ImGui::GetFrameHeight();
+    const f32 actions_w = btn_w * 3.0f + st.ItemSpacing.x * 2.0f;
+    const f32 admin_w = ImGui::CalcTextSize("Admin").x + st.CellPadding.x * 2.0f;
+    i32 remove_at = -1, move_at = -1, move_by = 0;
+
+    const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp;
+    if (!ImGui::BeginTable("##startup", 4, flags)) return;
+    ImGui::TableSetupColumn("Shell", ImGuiTableColumnFlags_WidthFixed, floorf(fs * 11.0f));
+    ImGui::TableSetupColumn("Admin", ImGuiTableColumnFlags_WidthFixed, admin_w > btn_w ? admin_w : btn_w);
+    ImGui::TableSetupColumn("Directory", ImGuiTableColumnFlags_WidthStretch, 1.0f);    // explicit: Prop would use the content width
+    ImGui::TableSetupColumn("##actions", ImGuiTableColumnFlags_WidthFixed, actions_w);
+    ImGui::TableHeadersRow();
+
+    for (u32 i = 0; i < g_config.startup_count; ++i) {
+        StartupTab* s = &g_config.startup_tabs[i];
+        ImGui::PushID((int)i);
+        ImGui::TableNextRow();
+
+        ImGui::TableNextColumn();
+        startup_shell_combo(s);
+
+        ImGui::TableNextColumn();
+        if (ImGui::Checkbox("##admin", &s->admin)) changed();
+        ImGui::SetItemTooltip("Run as administrator (one UAC prompt per run).");
+
+        ImGui::TableNextColumn();
+        startup_dir_cell(i, s);
+
+        ImGui::TableNextColumn();
+        ImGui::BeginDisabled(i == 0);
+        if (ImGui::ArrowButton("##up", ImGuiDir_Up)) {
+            move_at = (i32)i;
+            move_by = -1;
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(i + 1 == g_config.startup_count);
+        if (ImGui::ArrowButton("##down", ImGuiDir_Down)) {
+            move_at = (i32)i;
+            move_by = 1;
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (ImGui::Button("×", ImVec2(btn_w, 0.0f))) remove_at = (i32)i;
+        ImGui::SetItemTooltip("Remove");
+        ImGui::PopID();
+    }
+    ImGui::EndTable();
+    if (remove_at >= 0) {
+        config_remove_startup_tab(&g_config, (u32)remove_at);
+        changed();
+    }
+    if (move_at >= 0) {
+        config_move_startup_tab(&g_config, (u32)move_at, move_by);
+        changed();
+    }
+}
+
+static void draw_startup() {
+    const f32 fs = ImGui::GetFontSize();
+    hint_text("What opens when sane-term starts. A shell or directory given on the command line (--profile, --admin, "
+              "--dir) opens just that tab instead.");
+    ImGui::Spacing();
+
+    const bool list = g_config.startup_count > 0;
+    if (ImGui::RadioButton("One tab with the default shell and directory", !list)) set_startup_mode(false);
+    if (!list) {
+        const Profile* d = profiles_default(&g_profiles, &g_config);
+        char def[CFG_PATH_MAX], msg[CFG_PATH_MAX + CFG_NAME_MAX + 64];
+        config_resolve_dir(g_config.default_dir, def, sizeof(def));
+        snprintf(msg, sizeof(msg), "%s%s in %s (set on the General page).", d ? d->name : "(no shell)",
+                 g_config.default_admin ? " as administrator" : "", def);
+        ImGui::Indent(ImGui::GetFrameHeightWithSpacing());
+        hint_text(msg);
+        ImGui::Unindent(ImGui::GetFrameHeightWithSpacing());
+    }
+    if (ImGui::RadioButton("These tabs:", list)) set_startup_mode(true);
+    if (!g_config.startup_count) return;
+
+    ImGui::Spacing();
+    draw_startup_table();
+    ImGui::Spacing();
+    ImGui::BeginDisabled(g_config.startup_count >= STARTUP_TAB_MAX);
+    if (ImGui::Button("Add tab")) {
+        config_add_startup_tab(&g_config, g_config.default_profile, g_config.default_admin, "");
+        s_startup_status[0] = 0;
+        changed();
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(tabs_count() == 0);
+    if (ImGui::Button("Use the open tabs")) use_open_tabs();
+    ImGui::SetItemTooltip("Replace the list with the tabs open now (shell, admin, current directory).");
+    ImGui::EndDisabled();
+    if (s_startup_status[0]) {
+        ImGui::SameLine(0.0f, fs);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(col_dim(), "%s", s_startup_status);
+    }
+    ImGui::Spacing();
+    hint_text("The first tab is active. A shell that isn't installed opens the default shell; an empty directory is the "
+              "default directory.");
 }
 
 // ---- Bookmarks -------------------------------------------------------------------------------------------------
@@ -411,6 +646,10 @@ static void draw_custom(u32 i, f32 label_w, f32 fs, i32* remove_at) {
     ImGui::SetNextItemWidth(fs * 16.0f);
     if (ImGui::InputText("##name", p->name, sizeof(p->name))) {
         if (was_default) snprintf(g_config.default_profile, sizeof(g_config.default_profile), "custom:%s", p->name);
+        for (u32 s = 0; s < g_config.startup_count; ++s) {
+            StartupTab* t = &g_config.startup_tabs[s];
+            if (str_ieq(old_id, t->profile)) snprintf(t->profile, sizeof(t->profile), "custom:%s", p->name);
+        }
         changed();
     }
     ImGui::SameLine();
@@ -607,6 +846,8 @@ void settings_ui_open(u8 page) {
     s_open = true;
     s_focus_next = true;
     s_bookmark_status[0] = 0;
+    s_startup_status[0] = 0;
+    s_startup_backup.count = 0;
     memset(s_dir_checks, 0, sizeof(s_dir_checks));
 }
 
@@ -642,6 +883,7 @@ void settings_ui_draw() {
         if (ImGui::BeginChild("##settings_page", ImVec2(0.0f, 0.0f))) {
             switch (s_page) {
             case SETTINGS_GENERAL: draw_general(); break;
+            case SETTINGS_STARTUP: draw_startup(); break;
             case SETTINGS_BOOKMARKS: draw_bookmarks(); break;
             case SETTINGS_PROFILES: draw_profiles(); break;
             case SETTINGS_APPEARANCE: draw_appearance(); break;

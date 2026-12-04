@@ -24,7 +24,7 @@ TEST(test_config_defaults, "config: defaults") {
     CHECK(c.scrollback == 10000);
     CHECK(!c.copy_on_select);
     CHECK(c.close_on_exit == CLOSE_CLEAN);
-    CHECK(c.bookmark_count == 0 && c.custom_count == 0 && !c.has_placement);
+    CHECK(c.bookmark_count == 0 && c.custom_count == 0 && c.startup_count == 0 && !c.has_placement);
 }
 
 TEST(test_config_parse_example, "config: parse the DESIGN.md example") {
@@ -90,6 +90,9 @@ static void fill_config(Config* c) {
     str_copy(c->customs[0].env, sizeof(c->customs[0].env), "PYTHONUTF8=1\nPATH=C:\\x;%PATH%\nB=two words");
     str_copy(c->customs[1].name, sizeof(c->customs[1].name), "\xC3\xA9tude");
     str_copy(c->customs[1].cmdline, sizeof(c->customs[1].cmdline), "cmd.exe /k echo \xC3\xA9");
+    CHECK(config_add_startup_tab(c, "cmd", false, "C:\\Windows"));
+    CHECK(config_add_startup_tab(c, "custom:Py thon", true, "D:\\\xC3\x89t\xC3\xA9 ; # x"));
+    CHECK(config_add_startup_tab(c, "git-bash", false, ""));
 }
 
 TEST(test_config_round_trip, "config: write -> parse round trip") {
@@ -101,7 +104,9 @@ TEST(test_config_round_trip, "config: write -> parse round trip") {
     parse_str(&b, text.data);
     CHECK(configs_equal(&a, &b));
     if (!configs_equal(&a, &b) || g_verbose) printf("%s\n", text.data);
-    CHECK(b.bookmark_count == 4 && b.custom_count == 2);
+    CHECK(b.bookmark_count == 4 && b.custom_count == 2 && b.startup_count == 3);
+    CHECK(!strcmp(b.startup_tabs[1].dir, "D:\\\xC3\x89t\xC3\xA9 ; # x") && b.startup_tabs[1].admin);
+    CHECK(b.startup_tabs[2].dir[0] == 0 && !b.startup_tabs[2].admin);
     CHECKF(!strcmp(b.bookmarks[2].name, "  a ; b # c "), "name '%s'", b.bookmarks[2].name);
     CHECK(!strcmp(b.bookmarks[3].name, "\"quoted\""));
     CHECK(!strcmp(b.customs[0].env, a.customs[0].env));
@@ -118,6 +123,7 @@ TEST(test_config_round_trip, "config: write -> parse round trip") {
     CHECK(config_write(&a, &text));
     CHECK(strstr(text.data, "[General]\r\nDefaultProfile=cmd\r\n") == text.data);
     CHECK(!strstr(text.data, "Window="));
+    CHECK(!strstr(text.data, "[StartupTab]"));
     parse_str(&b, text.data);
     CHECK(configs_equal(&a, &b));
     vec_free(&text);
@@ -269,6 +275,80 @@ TEST(test_config_bookmarks, "config: add / duplicate / move / remove bookmarks")
     CHECK(!strcmp(bookmark_label(&b, buf, 2), ""));
     str_copy(b.name, sizeof(b.name), "Named");
     CHECK(!strcmp(bookmark_label(&b, buf, sizeof(buf)), "Named"));
+}
+
+TEST(test_config_startup_parse, "config: [StartupTab] sections") {
+    Config c;
+    parse_str(&c,
+              "[StartupTab]\n"
+              "Profile=cmd\n"
+              "Dir=C:\\Windows   ; comment\n"
+              "[startuptab]\n"
+              "profile = git-bash\n"
+              "ADMIN = yes\n"
+              "Dir = \"  K:\\source  \"\n"
+              "[StartupTab]\n"
+              "Admin=1\n"
+              "Dir=C:\\no profile, dropped\n"
+              "[StartupTab]\n"
+              "Profile=powershell\n"
+              "Admin=maybe\n"
+              "Dir=\n"
+              "[General]\n"
+              "Profile=ignored\n");
+    CHECK(c.startup_count == 3);
+    CHECK(!strcmp(c.startup_tabs[0].profile, "cmd") && !c.startup_tabs[0].admin);
+    CHECKF(!strcmp(c.startup_tabs[0].dir, "C:\\Windows"), "dir '%s'", c.startup_tabs[0].dir);
+    CHECK(!strcmp(c.startup_tabs[1].profile, "git-bash") && c.startup_tabs[1].admin);
+    CHECKF(!strcmp(c.startup_tabs[1].dir, "  K:\\source  "), "dir '%s'", c.startup_tabs[1].dir);
+    CHECK(!strcmp(c.startup_tabs[2].profile, "powershell"));
+    CHECK(!c.startup_tabs[2].admin);    // invalid value keeps the default
+    CHECK(c.startup_tabs[2].dir[0] == 0);
+
+    // The list stops at its maximum.
+    Vec<char> text = {};
+    char line[128];
+    for (u32 i = 0; i < STARTUP_TAB_MAX + 4; ++i) {
+        const int n = snprintf(line, sizeof(line), "[StartupTab]\nProfile=p%u\nDir=C:\\d%u\n", i, i);
+        vec_append(&text, line, (u32)n);
+    }
+    config_defaults(&c);
+    config_parse(&c, text.data, text.count);
+    vec_free(&text);
+    CHECK(c.startup_count == STARTUP_TAB_MAX);
+    CHECK(!strcmp(c.startup_tabs[STARTUP_TAB_MAX - 1].profile, "p15"));
+    CHECK(!config_add_startup_tab(&c, "cmd", false, ""));
+    CHECK(c.startup_count == STARTUP_TAB_MAX);
+}
+
+TEST(test_config_startup_edit, "config: add / move / remove start-up tabs") {
+    Config c;
+    config_defaults(&c);
+    CHECK(!config_add_startup_tab(&c, "", false, "C:\\"));
+    CHECK(!config_add_startup_tab(&c, nullptr, false, nullptr));
+    CHECK(config_add_startup_tab(&c, "a", false, "C:\\a"));
+    CHECK(config_add_startup_tab(&c, "b", true, nullptr));
+    CHECK(config_add_startup_tab(&c, "c", false, "C:\\c"));
+    CHECK(c.startup_count == 3 && c.startup_tabs[1].dir[0] == 0 && c.startup_tabs[1].admin);
+
+    // [a, b, c]
+    config_move_startup_tab(&c, 0, 1);
+    CHECK(!strcmp(c.startup_tabs[0].profile, "b") && !strcmp(c.startup_tabs[1].profile, "a"));
+    config_move_startup_tab(&c, 2, -10);
+    CHECK(!strcmp(c.startup_tabs[0].profile, "c") && !strcmp(c.startup_tabs[2].profile, "a"));
+    config_move_startup_tab(&c, 5, 1);      // out of range: no-op
+    CHECK(!strcmp(c.startup_tabs[1].profile, "b") && c.startup_tabs[1].admin);
+    config_remove_startup_tab(&c, 0);
+    CHECK(c.startup_count == 2 && !strcmp(c.startup_tabs[0].profile, "b"));
+    CHECK(c.startup_tabs[2].profile[0] == 0);
+    config_remove_startup_tab(&c, 9);
+    CHECK(c.startup_count == 2);
+    config_remove_startup_tab(&c, 1);
+    config_remove_startup_tab(&c, 0);
+    CHECK(c.startup_count == 0);
+    Config d;
+    config_defaults(&d);
+    CHECK(configs_equal(&c, &d));
 }
 
 TEST(test_config_file, "config: save / load through a temp file") {

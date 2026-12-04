@@ -12,7 +12,7 @@
 
 namespace {
 
-enum Section : u8 { SEC_NONE, SEC_GENERAL, SEC_BOOKMARK, SEC_PROFILE };
+enum Section : u8 { SEC_NONE, SEC_GENERAL, SEC_BOOKMARK, SEC_PROFILE, SEC_STARTUP };
 
 struct Span {
     const char* p;
@@ -22,8 +22,9 @@ struct Span {
 struct ParseState {
     Config* c;
     u8 section;
-    Bookmark bookmark;          // the [Bookmark] / [Profile] being read, appended when the section ends
+    Bookmark bookmark;          // the [Bookmark] / [Profile] / [StartupTab] being read, appended when the section ends
     CustomProfile profile;
+    StartupTab startup;
 };
 
 constexpr u32 VALUE_MAX = 4096;
@@ -169,9 +170,12 @@ static void end_section(ParseState* st) {
         c->bookmarks[c->bookmark_count++] = st->bookmark;
     if (st->section == SEC_PROFILE && st->profile.name[0] && st->profile.cmdline[0] && c->custom_count < CUSTOM_PROFILE_MAX)
         c->customs[c->custom_count++] = st->profile;
+    if (st->section == SEC_STARTUP && st->startup.profile[0] && c->startup_count < STARTUP_TAB_MAX)
+        c->startup_tabs[c->startup_count++] = st->startup;
     st->section = SEC_NONE;
     memset(&st->bookmark, 0, sizeof(st->bookmark));
     memset(&st->profile, 0, sizeof(st->profile));
+    memset(&st->startup, 0, sizeof(st->startup));
 }
 
 static void parse_general(Config* c, Span key, Span raw) {
@@ -216,6 +220,7 @@ static void parse_line(ParseState* st, Span line) {
         if (span_ieq(name, "General")) st->section = SEC_GENERAL;
         else if (span_ieq(name, "Bookmark")) st->section = SEC_BOOKMARK;
         else if (span_ieq(name, "Profile")) st->section = SEC_PROFILE;
+        else if (span_ieq(name, "StartupTab")) st->section = SEC_STARTUP;
         return;
     }
     u32 eq = 0;
@@ -234,6 +239,14 @@ static void parse_line(ParseState* st, Span line) {
         else if (span_ieq(key, "Command")) span_copy(st->profile.cmdline, sizeof(st->profile.cmdline), trim(raw));
         else if (span_ieq(key, "Env")) parse_env(trim(raw), st->profile.env, sizeof(st->profile.env));
         break;
+    case SEC_STARTUP: {
+        const Span v = plain_value(raw);
+        bool b;
+        if (span_ieq(key, "Profile")) span_copy(st->startup.profile, sizeof(st->startup.profile), v);
+        else if (span_ieq(key, "Admin") && parse_bool(v, &b)) st->startup.admin = b;
+        else if (span_ieq(key, "Dir")) span_copy(st->startup.dir, sizeof(st->startup.dir), v);
+        break;
+    }
     default: break;
     }
 }
@@ -343,6 +356,13 @@ bool config_write(const Config* c, Vec<char>* out) {
         ok = ok && put_kv(out, "Name", p->name, false);
         ok = ok && put_kv(out, "Command", p->cmdline, true);
         if (p->env[0]) ok = ok && put_env(out, p->env);
+    }
+    for (u32 i = 0; i < c->startup_count && i < STARTUP_TAB_MAX; ++i) {
+        const StartupTab* s = &c->startup_tabs[i];
+        ok = ok && put(out, "\r\n[StartupTab]\r\n");
+        ok = ok && put_kv(out, "Profile", s->profile, false);
+        ok = ok && put_kv(out, "Admin", s->admin ? "1" : "0", false);
+        ok = ok && put_kv(out, "Dir", s->dir, false);
     }
     // NUL-terminate without counting it.
     ok = ok && vec_push(out, '\0');

@@ -36,6 +36,7 @@ with bookmarks. Not verifiable by scripts (real keyboard / mouse input is ignore
 be triggered by automation) — manual check by the user:
 
 - [x] First start: one tab, default shell (cmd) in `%USERPROFILE%`.
+- [ ] Start-up tabs: an ini with three `[StartupTab]`s opens three tabs, first active; none → one default tab; command-line `--profile` wins. Settings → Startup: switch modes, edit rows (shell, Admin, directory picker / Browse…, reorder, remove), *Add tab*, *Use the open tabs*; an Admin entry costs one UAC prompt. *(start-up + page rendering verified with `--shot`; editing and the Admin entry manual)*
 - [x] `+` dropdown lists cmd / Windows PowerShell / PowerShell 7 / Git Bash / WSL (when present), each with an Admin button, and an *Open in* picker (default dir, bookmarks, Browse). *(clicking manual)*
 - [ ] Own title bar: drag, double-click maximize, system menu, Snap Layouts on maximize, top-edge resize, caption buttons, multi-monitor DPI. *(manual)*
 - [ ] Admin tab: one UAC prompt per run, tab labeled and tinted; declining shows an error, nothing crashes. *(manual)*

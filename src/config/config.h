@@ -11,6 +11,7 @@ constexpr u32 CFG_PATH_MAX = 1024;
 constexpr u32 CFG_CMD_MAX = 1024;
 constexpr u32 CFG_ENV_MAX = 512;
 constexpr u32 CFG_ID_MAX = 80;          // profile ids: "cmd", "custom:<name>"
+constexpr u32 STARTUP_TAB_MAX = 16;
 
 struct Bookmark {
     char name[CFG_NAME_MAX];            // shown in menus; empty = the path's last component
@@ -23,13 +24,23 @@ struct CustomProfile {
     char env[CFG_ENV_MAX];              // "NAME=value" lines separated by '\n' (ini: ';'-separated on one line)
 };
 
+// One tab opened at start-up ([StartupTab] sections).
+struct StartupTab {
+    char profile[CFG_ID_MAX];           // profile id; unknown → the default profile
+    bool admin;
+    char dir[CFG_PATH_MAX];             // UTF-8, may contain %VARS%; empty = the default directory
+};
+
 enum CloseOnExit : u8 { CLOSE_ALWAYS, CLOSE_CLEAN, CLOSE_NEVER };
 
 struct Config {
-    // Start-up tab / "+" button
+    // Default tab: start-up (when startup_count == 0) and Ctrl+Shift+T
     char default_profile[CFG_ID_MAX];   // profile id (shell/profiles.h); unknown → first available
     bool default_admin;
     char default_dir[CFG_PATH_MAX];     // empty = %USERPROFILE%
+
+    StartupTab startup_tabs[STARTUP_TAB_MAX];
+    u32 startup_count;                  // 0 = one default tab
 
     Bookmark bookmarks[BOOKMARK_MAX];
     u32 bookmark_count;
@@ -68,6 +79,9 @@ bool config_save(const Config* c, const wchar_t* path);
 bool config_add_bookmark(Config* c, const char* name, const char* path);    // false when full / duplicate path
 void config_remove_bookmark(Config* c, u32 index);
 void config_move_bookmark(Config* c, u32 index, i32 delta);                 // reorder by ±n, clamped
+bool config_add_startup_tab(Config* c, const char* profile, bool admin, const char* dir);  // false when full / no profile
+void config_remove_startup_tab(Config* c, u32 index);
+void config_move_startup_tab(Config* c, u32 index, i32 delta);              // reorder by ±n, clamped
 // The bookmark's display name: its name, else the last path component.
 const char* bookmark_label(const Bookmark* b, char* buf, u32 cap);
 // default_dir with %VARS% expanded, or %USERPROFILE% when empty. UTF-8.

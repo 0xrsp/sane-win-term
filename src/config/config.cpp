@@ -46,24 +46,47 @@ bool config_add_bookmark(Config* c, const char* name, const char* path) {
     return true;
 }
 
-void config_remove_bookmark(Config* c, u32 index) {
-    if (index >= c->bookmark_count) return;
-    memmove(&c->bookmarks[index], &c->bookmarks[index + 1], (c->bookmark_count - index - 1) * sizeof(Bookmark));
-    --c->bookmark_count;
-    memset(&c->bookmarks[c->bookmark_count], 0, sizeof(Bookmark));
+// List helpers shared by bookmarks and start-up tabs: remove (the freed slot is zeroed) and move by ±n (clamped).
+template <typename T>
+static void list_remove(T* items, u32* count, u32 index) {
+    if (index >= *count) return;
+    memmove(&items[index], &items[index + 1], (*count - index - 1) * sizeof(T));
+    --*count;
+    memset(&items[*count], 0, sizeof(T));
 }
 
-void config_move_bookmark(Config* c, u32 index, i32 delta) {
-    if (index >= c->bookmark_count) return;
+template <typename T>
+static void list_move(T* items, u32 count, u32 index, i32 delta) {
+    if (index >= count) return;
     i64 to = (i64)index + delta;
     if (to < 0) to = 0;
-    if (to > (i64)c->bookmark_count - 1) to = (i64)c->bookmark_count - 1;
+    if (to > (i64)count - 1) to = (i64)count - 1;
     const u32 dst = (u32)to;
     if (dst == index) return;
-    const Bookmark moved = c->bookmarks[index];
-    if (dst < index) memmove(&c->bookmarks[dst + 1], &c->bookmarks[dst], (index - dst) * sizeof(Bookmark));
-    else memmove(&c->bookmarks[index], &c->bookmarks[index + 1], (dst - index) * sizeof(Bookmark));
-    c->bookmarks[dst] = moved;
+    const T moved = items[index];
+    if (dst < index) memmove(&items[dst + 1], &items[dst], (index - dst) * sizeof(T));
+    else memmove(&items[index], &items[index + 1], (dst - index) * sizeof(T));
+    items[dst] = moved;
+}
+
+void config_remove_bookmark(Config* c, u32 index) { list_remove(c->bookmarks, &c->bookmark_count, index); }
+
+void config_move_bookmark(Config* c, u32 index, i32 delta) { list_move(c->bookmarks, c->bookmark_count, index, delta); }
+
+bool config_add_startup_tab(Config* c, const char* profile, bool admin, const char* dir) {
+    if (!profile || !profile[0] || c->startup_count >= STARTUP_TAB_MAX) return false;
+    StartupTab* s = &c->startup_tabs[c->startup_count++];
+    memset(s, 0, sizeof(*s));
+    str_copy(s->profile, sizeof(s->profile), profile);
+    s->admin = admin;
+    str_copy(s->dir, sizeof(s->dir), dir ? dir : "");
+    return true;
+}
+
+void config_remove_startup_tab(Config* c, u32 index) { list_remove(c->startup_tabs, &c->startup_count, index); }
+
+void config_move_startup_tab(Config* c, u32 index, i32 delta) {
+    list_move(c->startup_tabs, c->startup_count, index, delta);
 }
 
 const char* bookmark_label(const Bookmark* b, char* buf, u32 cap) {

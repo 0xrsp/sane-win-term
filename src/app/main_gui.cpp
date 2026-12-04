@@ -61,7 +61,7 @@ struct DevFlags {
     u32 type_len;
     f64 type_at;
     u32 type_tab;               // Tab.id of the first tab
-    char open[16];              // --open menu|dialog|settings
+    char open[32];              // --open menu|dialog|settings|settings-startup|tabmenu
     u32 frames;
     bool maximized;             // --maximized
     char theme[32];             // --theme system|light|dark (overrides the config, not saved)
@@ -551,6 +551,7 @@ static void draw_frame() {
         if (!strcmp(s_dev.open, "menu")) tabbar_open_newtab_menu();
         else if (!strcmp(s_dev.open, "dialog")) newtab_dialog_open();
         else if (!strcmp(s_dev.open, "settings")) settings_ui_open(SETTINGS_GENERAL);
+        else if (!strcmp(s_dev.open, "settings-startup")) settings_ui_open(SETTINGS_STARTUP);
         else if (!strcmp(s_dev.open, "tabmenu")) tabbar_open_context_menu();
         s_dev.open[0] = 0;
     } else if (s_dev.open[0]) {
@@ -670,12 +671,31 @@ static void parse_args(int argc, wchar_t** argv, StartTab* st) {
     s_dev.scripted = shot || exit_after > 0.0;
 }
 
-static void open_start_tab(const StartTab* st) {
+// The configured start-up tabs in order (unknown profile → the default one), the first one active. Returns it, or
+// null when none could be opened.
+static Tab* open_startup_tabs() {
+    Tab* first = nullptr;
+    for (u32 i = 0; i < g_config.startup_count && i < STARTUP_TAB_MAX; ++i) {
+        const StartupTab* s = &g_config.startup_tabs[i];
+        const Profile* p = profiles_find(&g_profiles, s->profile);
+        if (!p) p = profiles_default(&g_profiles, &g_config);
+        Tab* t = tabs_open(p, s->admin, s->dir);
+        if (!first) first = t;
+    }
+    tabs_activate(first);
+    return first;
+}
+
+// Command line (--profile / --admin / --dir: one tab) > the configured start-up tabs > one default tab.
+static void open_start_tabs(const StartTab* st) {
     Tab* t = nullptr;
     if (st->profile[0] || st->admin_given || st->dir[0]) {
         const Profile* p = st->profile[0] ? profiles_find(&g_profiles, st->profile) : nullptr;
         if (!p) p = profiles_default(&g_profiles, &g_config);
         t = tabs_open(p, st->admin_given ? st->admin : g_config.default_admin, st->dir);
+    } else if (g_config.startup_count) {
+        t = open_startup_tabs();
+        if (!t) t = tabs_open_default();
     } else {
         t = tabs_open_default();
     }
@@ -760,7 +780,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     theme_load_fonts();
     io.FontDefault = g_fonts.regular;
 
-    open_start_tab(&start);
+    open_start_tabs(&start);
     for (u32 i = 0; i < s_dev.extra_tabs; ++i) tabs_open_default();
     update_title();
 

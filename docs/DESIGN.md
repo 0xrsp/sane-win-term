@@ -160,7 +160,14 @@ Path=K:\source
 Name=Python
 Command=py.exe -q
 Env=PYTHONUTF8=1
+
+[StartupTab]                    ; none = one tab with the default shell / dir
+Profile=git-bash
+Admin=0
+Dir=K:\source                   ; empty = DefaultDir
 ```
+
+`[StartupTab]` sections (≤ 16) list the tabs opened at start-up, in order; a section without `Profile` is dropped.
 
 ## 8. GUI (`src/app`)
 
@@ -181,8 +188,13 @@ Env=PYTHONUTF8=1
   `WM_NCMOUSELEAVE`; DefWindowProc never sees a click on them. A click on the caption closes open ImGui popups.
   Window text (taskbar, Alt+Tab): `<active tab title> - sane-term` (`Administrator: ` prefix when elevated). The
   rest of the window is the active tab's terminal.
-- The default shell / admin / directory are only used for the start-up tab and the new-tab hotkey (Ctrl+Shift+T);
-  `+` always asks which shell. Its dropdown: *Open in* combo on top (Default directory, the bookmarks, *Browse…*;
+- Start-up: `--profile` / `--admin` / `--dir` on the command line open that one tab. Otherwise the `[StartupTab]`
+  list opens in order (unknown profile → the default profile, empty dir → the default dir), the first one active;
+  with no list (or when none could open) one tab with the default shell / admin / directory. Settings → Startup:
+  *One tab with the default shell and directory* / *These tabs:* (rows: shell, Admin, directory with a Default /
+  bookmark / Browse… picker and a missing-folder marker, up / down / remove; *Add tab*, *Use the open tabs*).
+- The default shell / admin / directory are only used for the default start-up tab and the new-tab hotkey
+  (Ctrl+Shift+T); `+` always asks which shell. Its dropdown: *Open in* combo on top (Default directory, the bookmarks, *Browse…*;
   reset to the default each time it opens), then one row per profile — click the name to open it, its **Admin**
   button to open it elevated. Plus *New tab…* (dialog: shell combo, Admin checkbox, directory combo / text + Browse),
   *Settings…*, *Manage bookmarks…*.
@@ -223,11 +235,12 @@ Env=PYTHONUTF8=1
 - GUI dev flags: `--ini <file>` (use this config; `none` = defaults, nothing saved), `--type "<text>"` (sent to
   the first tab once it runs; `\r`, `\n`, `\e`, `\t` escapes), `--shot <file.png> [--after <ms>]` (PrintWindow of the
   app window only), `--exit-after <ms>`, `--profile <id> [--admin] [--dir <path>]` (initial tab instead of the
-  defaults; also the user-facing command line), `--open menu|dialog|settings|tabmenu` (opens the `+` dropdown, the New
-  tab dialog, the settings or the active tab's context menu on the third frame, for screenshots), `--maximized`
+  defaults and the start-up list; also the user-facing command line), `--open
+  menu|dialog|settings|settings-startup|tabmenu` (opens the `+` dropdown, the New tab dialog, the settings — General
+  or Startup page — or the active tab's context menu on the third frame, for screenshots), `--maximized`
   (start maximized; in a scripted run the maximized geometry is applied without activating the window),
   `--theme system|light|dark` (overrides the config's theme, not saved), `--tabs N` (N more default tabs after the
-  start-up one). `--shot` / `--exit-after` runs show the window without activating it and ignore real mouse /
+  start-up ones). `--shot` / `--exit-after` runs show the window without activating it and ignore real mouse /
   keyboard input (the caption buttons don't react; their area hit-tests as client).
 
 ## 10. Decision log
@@ -257,6 +270,11 @@ Env=PYTHONUTF8=1
     animations, Snap Layouts and the DWM frame stay native. The hit test reads rects the UI published in the last
     frame, so it matches what is on screen. The top 1 px border is drawn by us (the client area now reaches the
     window top); where DWM draws its own border there, it simply covers ours.
+11. Start-up tabs are their own list (`[StartupTab]`), separate from the default shell / dir, which keep serving
+    Ctrl+Shift+T; an empty list means "one default tab", so existing configs behave as before. Settings has a
+    Startup page (a 16-row table would crowd General). Switching to "one tab" empties the list but keeps a copy while
+    the settings window is open, so switching back restores it. Renaming a custom profile updates the entries that
+    use it, like the default profile.
 
 ## 11. Implementation notes (Phase 1 interpretations)
 
