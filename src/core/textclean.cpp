@@ -1,6 +1,8 @@
 #include "core/textclean.h"
 #include <string.h>
 
+namespace sane {
+
 u32 text_utf8_decode(const char* s, u32* cp) {
     const u8 b0 = (u8)s[0];
     *cp = 0xFFFD;
@@ -52,3 +54,5 @@ u32 text_clean(char* out, u32 cap, const char* s) {
     out[n] = 0;
     return n;
 }
+
+}  // namespace sane

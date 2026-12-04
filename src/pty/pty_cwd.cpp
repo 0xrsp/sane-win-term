@@ -2,6 +2,8 @@
 #include "pty/pty_internal.h"
 #include <stdlib.h>
 
+namespace sane {
+
 static_assert(sizeof(void*) == 8, "the PEB offsets below are the 64-bit layout");
 
 namespace {
@@ -59,3 +61,5 @@ bool process_query_cwd(HANDLE process, char* out, u32 cap) {
     free(w);
     return ok;
 }
+
+}  // namespace sane

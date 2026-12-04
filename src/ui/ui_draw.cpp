@@ -1,10 +1,12 @@
 // Custom-drawn icons and widgets (ui_draw.h, DESIGN.md §8). Widgets follow ImGui's item protocol (ItemSize /
 // ItemAdd / ButtonBehavior), so ids, tooltips, disabled state, keyboard navigation and IsItem*() work as usual.
-#include "app/ui_draw.h"
-#include "app/theme.h"
+#include "ui/ui_draw.h"
+#include "ui/theme.h"
 #include "imgui_internal.h"
 #include <math.h>
 #include <string.h>
+
+namespace sane {
 
 static constexpr f32 PI = 3.14159265f;
 
@@ -527,3 +529,5 @@ bool ui_dialog_header(const char* title, f32 width) {
     ImGui::Dummy(ImVec2(0.0f, 0.0f));
     return close;
 }
+
+}  // namespace sane

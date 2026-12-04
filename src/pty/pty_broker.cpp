@@ -11,6 +11,8 @@
 #include <string.h>
 #include <wchar.h>
 
+namespace sane {
+
 namespace {
 struct BrokerSession {
     u32 id;
@@ -240,3 +242,5 @@ int pty_broker_main(int argc, wchar_t** argv) {
         if (h) CloseHandle(h);
     return code;
 }
+
+}  // namespace sane

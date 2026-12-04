@@ -1,7 +1,9 @@
 #pragma once
-// App hotkeys (DESIGN.md §8): one static table maps virtual key + modifiers to commands. main_gui routes every
+// App hotkeys (DESIGN.md §8): one static table maps virtual key + modifiers to commands. host_input routes every
 // WM_KEYDOWN / WM_SYSKEYDOWN with terminal focus here first, then to the terminal. Owner: agent D (app shell).
 #include "core/types.h"
+
+namespace sane {
 
 enum AppCmd : u8 {
     ACMD_NEW_TAB, ACMD_NEW_TAB_DIALOG, ACMD_CLOSE_TAB, ACMD_DUPLICATE_TAB, ACMD_NEXT_TAB, ACMD_PREV_TAB, ACMD_GOTO_TAB,
@@ -29,3 +31,5 @@ bool hotkeys_run(u8 cmd, u8 arg);
 const char* hotkey_name(u8 cmd, char* buf, u32 cap);
 // Font size step (Ctrl+wheel, Ctrl+= / Ctrl+-): ±1 point, clamped to the config range; 0 = reset.
 void app_zoom(i32 steps);
+
+}  // namespace sane

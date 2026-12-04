@@ -3,6 +3,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+namespace sane {
+
 u32 utf8_from_wide(char* out, u32 cap, const wchar_t* s) {
     if (!cap) return 0;
     out[0] = 0;
@@ -145,3 +147,5 @@ bool path_is_absolute(const char* path8) {
     if (is_sep(path8[0]) && is_sep(path8[1])) return true;
     return is_drive_letter(path8[0]) && path8[1] == ':' && is_sep(path8[2]);
 }
+
+}  // namespace sane

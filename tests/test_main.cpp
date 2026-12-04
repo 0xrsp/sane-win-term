@@ -5,6 +5,8 @@
 #include <stdio.h>
 #include <string.h>
 
+using namespace sane;
+
 u32 g_checks, g_failures;
 bool g_verbose;
 
@@ -50,6 +52,16 @@ const wchar_t* test_gui_exe() {
     return exe;
 #else
     return L"sane-term.exe";
+#endif
+}
+
+const wchar_t* test_broker_exe() {
+#ifdef ST_BROKER_EXE
+    static wchar_t exe[MAX_PATH];
+    if (!exe[0]) MultiByteToWideChar(CP_UTF8, 0, ST_BROKER_EXE, -1, exe, MAX_PATH);
+    return exe;
+#else
+    return L"sane-term-broker.exe";
 #endif
 }
 

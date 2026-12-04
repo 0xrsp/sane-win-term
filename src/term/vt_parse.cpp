@@ -2,6 +2,8 @@
 // Printable ASCII runs in the ground state take a fast path straight to the screen.
 #include "term/term_internal.h"
 
+namespace sane {
+
 namespace {
 
 void utf8_flush(Term* t) {
@@ -269,3 +271,5 @@ void term_feed(Term* t, const u8* data, u64 len) {
     }
     if (len) ++t->seq;
 }
+
+}  // namespace sane

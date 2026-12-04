@@ -4,6 +4,8 @@
 #include "core/types.h"
 #include "config/config.h"
 
+namespace sane {
+
 constexpr u32 PROFILE_MAX = 48;
 
 enum ProfileKind : u8 { PROF_CMD, PROF_POWERSHELL, PROF_PWSH, PROF_GIT_BASH, PROF_WSL, PROF_CUSTOM };
@@ -61,3 +63,5 @@ bool shell_find_pwsh(char* out, u32 cap, bool* per_user = nullptr);        // ne
 // `name` in the first absolute PATH directory that has it (relative entries such as "." are skipped: they'd resolve
 // against the GUI's current directory). *per_user unless it lies in Program Files or the Windows directory.
 bool shell_find_on_path(const char* name, char* out, u32 cap, bool* per_user = nullptr);
+
+}  // namespace sane

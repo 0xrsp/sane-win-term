@@ -4,6 +4,8 @@
 #include "core/str.h"
 #include <stdlib.h>
 
+namespace sane {
+
 struct Pty {
     LocalPty* local;
     RemotePty* remote;
@@ -86,3 +88,6 @@ bool pty_query_cwd(const Pty* p, char* out, u32 cap) {
 }
 
 void pty_test_broker_without_uac(const wchar_t* exe) { remote_set_test_exe(exe); }
+bool pty_set_broker_exe(const wchar_t* exe) { return remote_set_broker_exe(exe); }
+
+}  // namespace sane

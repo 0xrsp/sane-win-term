@@ -4,6 +4,8 @@
 #include "core/types.h"
 #include "core/vec.h"
 
+namespace sane {
+
 constexpr u32 BOOKMARK_MAX = 64;
 constexpr u32 CUSTOM_PROFILE_MAX = 32;
 constexpr u32 CFG_NAME_MAX = 64;
@@ -102,3 +104,5 @@ const char* bookmark_label(const Bookmark* b, char* buf, u32 cap);
 // default_dir with %VARS% expanded, or %USERPROFILE% when empty. UTF-8. Returns false with out = "" when the
 // expansion doesn't fit (never the unexpanded or a truncated path).
 bool config_resolve_dir(const char* dir, char* out, u32 cap);
+
+}  // namespace sane

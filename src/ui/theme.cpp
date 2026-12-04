@@ -1,10 +1,12 @@
 // UI theme (DESIGN.md §8): Follow Windows / Light / Dark — flat neutral grays, one blue accent, 1 px hairlines,
 // 4 px control / 6 px popup rounding, no shadows — + the fonts (Inter embedded, Segoe UI Semibold for headings,
 // Cascadia Mono / Consolas with merged fallbacks).
-#include "app/theme.h"
+#include "ui/theme.h"
 #include <windows.h>
 #include <math.h>
 #include <string.h>
+
+namespace sane {
 
 ThemeFonts g_fonts;
 Palette g_pal;
@@ -202,26 +204,38 @@ static ImFont* add_embedded_inter() {
     return ImGui::GetIO().Fonts->AddFontFromMemoryTTF(data, (int)size, 0.0f, &cfg);
 }
 
-void theme_load_fonts() {
+// The fonts `given` has (null = none), the others loaded. `inter`: the UI font is the embedded Inter (sane-term.exe's
+// resource) when it can be found.
+static void load_fonts(const ThemeFonts* given, bool inter) {
+    g_fonts = given ? *given : ThemeFonts{};
     // UI: Inter (embedded) → Segoe UI, + the fallbacks (⚙ ▾, CJK tab titles, ...).
-    g_fonts.regular = add_embedded_inter();
-    if (!g_fonts.regular) g_fonts.regular = add_file_font(L"segoeui.ttf", false);
-    if (g_fonts.regular) add_fallbacks();
+    if (!g_fonts.regular) {
+        if (inter) g_fonts.regular = add_embedded_inter();
+        if (!g_fonts.regular) g_fonts.regular = add_file_font(L"segoeui.ttf", false);
+        if (g_fonts.regular) add_fallbacks();
+    }
     // Headings (window titles, section labels): Segoe UI Semibold; Inter is embedded in one weight only.
-    g_fonts.semibold = add_file_font(L"seguisb.ttf", false);
+    if (!g_fonts.semibold) g_fonts.semibold = add_file_font(L"seguisb.ttf", false);
     // Terminal: Cascadia Mono → Consolas, + the same fallbacks. Merged sources are only consulted for glyphs the
     // mono font lacks; term_view places every glyph on the cell grid, so their metrics don't matter.
-    g_fonts.mono = add_file_font(L"CascadiaMono.ttf", false);
-    if (!g_fonts.mono) g_fonts.mono = add_file_font(L"consola.ttf", false);
-    if (g_fonts.mono) add_fallbacks();
+    if (!g_fonts.mono) {
+        g_fonts.mono = add_file_font(L"CascadiaMono.ttf", false);
+        if (!g_fonts.mono) g_fonts.mono = add_file_font(L"consola.ttf", false);
+        if (g_fonts.mono) add_fallbacks();
+    }
     // Icons (gear, caption buttons, ...): the font Windows draws its own with. Its em box is ascent + descent, so the
     // ImGui size is the em size. Only the glyphs drawn are baked.
-    g_fonts.icons = add_file_font(L"SegoeIcons.ttf", false);
-    if (!g_fonts.icons) g_fonts.icons = add_file_font(L"segmdl2.ttf", false);
+    if (!g_fonts.icons) {
+        g_fonts.icons = add_file_font(L"SegoeIcons.ttf", false);
+        if (!g_fonts.icons) g_fonts.icons = add_file_font(L"segmdl2.ttf", false);
+    }
     if (!g_fonts.regular) g_fonts.regular = ImGui::GetIO().Fonts->AddFontDefault();
     if (!g_fonts.mono) g_fonts.mono = g_fonts.regular;
     if (!g_fonts.semibold) g_fonts.semibold = g_fonts.regular;
 }
+
+void theme_load_fonts() { load_fonts(nullptr, true); }
+void theme_use_fonts(const ThemeFonts* given) { load_fonts(given, false); }
 
 // ---- style ---------------------------------------------------------------------------------------------
 
@@ -309,6 +323,14 @@ void theme_apply_style(f32 scale) {
     c[ImGuiCol_ModalWindowDimBg] = ImVec4(0, 0, 0, dark ? 0.40f : 0.18f);
 }
 
+void theme_set_embedded(bool dark, f32 scale) {
+    s_mode = dark ? MODE_DARK : MODE_LIGHT;
+    s_cur = dark ? ROW_DARK : ROW_LIGHT;
+    s_changed = false;
+    s_scale = scale > 0.0f ? scale : 1.0f;
+    g_pal = make_palette(&THEMES[s_cur]);
+}
+
 void theme_help(const char* text) {
     if (!ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort | ImGuiHoveredFlags_AllowWhenDisabled)) return;
     ImGui::BeginTooltip();
@@ -317,3 +339,5 @@ void theme_help(const char* text) {
     ImGui::PopTextWrapPos();
     ImGui::EndTooltip();
 }
+
+}  // namespace sane

@@ -7,6 +7,8 @@
 #include <stdio.h>
 #include <wchar.h>
 
+namespace sane {
+
 namespace {
 constexpr u32 WPATH_MAX = 4096;
 
@@ -166,3 +168,5 @@ bool config_portable_ini_ok(const wchar_t* path, char* why, u32 cap) {
     else *slash = 0;
     return object_ok(dir, true, u.user.User.Sid, "its folder", why, cap);
 }
+
+}  // namespace sane

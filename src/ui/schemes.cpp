@@ -1,9 +1,11 @@
 // Terminal color schemes (publicly documented palettes: Windows Terminal's built-ins and the schemes' own
 // projects) and tagged-color resolution. `selection` is drawn as a translucent overlay, so it is a light color on
 // dark schemes and a saturated one on light schemes.
-#include "app/schemes.h"
+#include "ui/schemes.h"
 #include "core/str.h"
 #include "term/term.h"
+
+namespace sane {
 
 static const ColorScheme s_schemes[] = {
     { "campbell", "Campbell", 0xCCCCCC, 0x0C0C0C, 0xFFFFFF, 0xFFFFFF,
@@ -71,3 +73,5 @@ u32 scheme_resolve(const ColorScheme* s, u32 color, bool is_fg, bool bold) {
         default: return is_fg ? s->fg : s->bg;
     }
 }
+
+}  // namespace sane

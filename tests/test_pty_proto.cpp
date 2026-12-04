@@ -4,6 +4,8 @@
 #include "test.h"
 #include <string.h>
 
+using namespace sane;
+
 static ProtoResult feed_one(ProtoReader* r, const Vec<u8>& bytes, ProtoFrame* f) {
     proto_reader_feed(r, bytes.data, bytes.count);
     return proto_reader_next(r, f);

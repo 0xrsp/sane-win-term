@@ -4,6 +4,8 @@
 #include <stdio.h>
 #include <string.h>
 
+using namespace sane;
+
 namespace {
 
 // Printable form of a byte string for failure messages (ESC → \e, other controls → \xNN).

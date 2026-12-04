@@ -10,6 +10,8 @@
 
 struct ImGuiWindow;
 
+namespace sane {
+
 // After CreateWindow: re-runs WM_NCCALCSIZE (SWP_FRAMECHANGED). `inert`: the caption buttons never react (scripted
 // runs, which ignore real input).
 void titlebar_init(HWND hwnd, bool inert);
@@ -25,3 +27,5 @@ void titlebar_add_item(ImVec2 min, ImVec2 max);     // a clickable item in the r
 void titlebar_draw(ImDrawList* dl);                 // caption buttons + the top border line
 void titlebar_end_frame(const ImGuiWindow* main);   // other windows over the row (popups, settings) → HTCLIENT;
                                                     // publishes this frame's rects to the hit test
+
+}  // namespace sane

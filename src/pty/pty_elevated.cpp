@@ -18,6 +18,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+namespace sane {
+
 extern "C" BOOLEAN NTAPI SystemFunction036(PVOID buffer, ULONG length);     // RtlGenRandom (advapi32)
 
 namespace {
@@ -67,6 +69,7 @@ struct Conn {
     bool writer_stop;
     bool test_mode;
     wchar_t test_exe[MAX_PATH];
+    wchar_t broker_exe[1024];       // pty_set_broker_exe; empty = this process's exe
 };
 }  // namespace
 
@@ -436,12 +439,12 @@ static bool launch_broker(HANDLE* out_pipe, HANDLE* out_process, char* err, u32 
     }
     AcquireSRWLockShared(&g_conn.lock);
     const bool test_mode = g_conn.test_mode;
-    wcsncpy_s(exe, EXE_CAP, g_conn.test_exe, _TRUNCATE);
+    wcsncpy_s(exe, EXE_CAP, test_mode ? g_conn.test_exe : g_conn.broker_exe, _TRUNCATE);
     ReleaseSRWLockShared(&g_conn.lock);
     if (!exe[0]) {
         const DWORD len = GetModuleFileNameW(nullptr, exe, EXE_CAP);
         if (!len || len >= EXE_CAP) {   // never hand a truncated path to "runas"
-            str_copy(err, cap, "Could not find the path of sane-term.exe");
+            str_copy(err, cap, "Could not find the path of the elevated helper");
             free(exe);
             return false;
         }
@@ -677,6 +680,15 @@ void remote_close(RemotePty* s) {
 
 u32 remote_pid(const RemotePty* s) { return s->pid; }
 
+bool remote_set_broker_exe(const wchar_t* exe) {
+    if (exe && wcslen(exe) >= ARRAY_COUNT(g_conn.broker_exe)) return false;
+    AcquireSRWLockExclusive(&g_conn.lock);
+    g_conn.broker_exe[0] = 0;
+    if (exe) wcsncpy_s(g_conn.broker_exe, exe, _TRUNCATE);
+    ReleaseSRWLockExclusive(&g_conn.lock);
+    return true;
+}
+
 void remote_set_test_exe(const wchar_t* exe) {
     AcquireSRWLockExclusive(&g_conn.lock);
     g_conn.test_mode = true;
@@ -684,3 +696,5 @@ void remote_set_test_exe(const wchar_t* exe) {
     if (exe) wcsncpy_s(g_conn.test_exe, exe, _TRUNCATE);
     ReleaseSRWLockExclusive(&g_conn.lock);
 }
+
+}  // namespace sane

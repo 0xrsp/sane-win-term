@@ -8,6 +8,8 @@
 #include "core/str.h"
 #include <string.h>
 
+namespace sane {
+
 namespace {
 
 int hex_digit(char c) {
@@ -140,3 +142,5 @@ void vt_osc_dispatch(Term* t) {
     default: break;
     }
 }
+
+}  // namespace sane

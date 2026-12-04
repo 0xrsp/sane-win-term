@@ -1,6 +1,8 @@
 // Selection text, word / line bounds, char widths.
 #include "test_term_util.h"
 
+using namespace sane;
+
 namespace {
 
 const char* text(const Term* t, u64 l0, u32 c0, u64 l1, u32 c1, bool block) {

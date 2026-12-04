@@ -3,6 +3,8 @@
 #include "core/str.h"
 #include <string.h>
 
+namespace sane {
+
 namespace {
 
 // Stored line at absolute index `abs`, or null when it was evicted / doesn't exist yet.
@@ -149,3 +151,5 @@ void term_line_at(const Term* t, TermPos p, TermPos* a, TermPos* b) {
     *a = { top, 0 };
     *b = { bottom, t->cols - 1 };
 }
+
+}  // namespace sane

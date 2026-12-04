@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+namespace sane {
+
 template <class T> struct Vec {
     T* data;
     u32 count;
@@ -59,3 +61,5 @@ template <class T> inline void vec_free(Vec<T>* v) {
     free(v->data);
     *v = {};
 }
+
+}  // namespace sane

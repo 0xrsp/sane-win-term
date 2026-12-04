@@ -5,8 +5,8 @@
 // may be waiting for it inside on_output → deadlock). Close order: pty_close, term_free, free.
 // tab->meta_lock guards the title / cwd snapshot; it is taken inside tab->lock (reader) or alone (UI), never the
 // other way round.
-#include "app/tabs.h"
-#include "app/app.h"
+#include "ui/tabs.h"
+#include "ui/host.h"
 #include "core/pathcheck.h"
 #include "core/str.h"
 #include "core/textclean.h"
@@ -15,6 +15,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+namespace sane {
 
 namespace {
 struct TabTable {
@@ -134,7 +136,7 @@ static void fail(Tab* t, const char* error) {
 static const char* spawn_cwd(const Tab* t, const Profile* p) {
     const char* d = t->start_dir;
     if (!d[0]) return nullptr;
-    if (p->kind == PROF_WSL && d[0] == '/' && !path_is_network_form(d)) return nullptr;
+    if (p && p->kind == PROF_WSL && d[0] == '/' && !path_is_network_form(d)) return nullptr;
     return path_dir_ok_nonblocking(d) ? d : nullptr;
 }
 
@@ -157,22 +159,22 @@ static void tab_start(Tab* t) {
         fail(t, "out of memory");
         return;
     }
-    const Profile* p = profiles_find(&g_profiles, t->profile_id);
-    if (!p) {
+    const Profile* p = t->command ? nullptr : profiles_find(&g_profiles, t->profile_id);
+    if (!p && !t->command) {
         char msg[160];
         snprintf(msg, sizeof(msg), "shell profile \"%s\" is not available", t->profile_id);
         fail(t, msg);
         return;
     }
     static char cmd[CFG_CMD_MAX + CFG_PATH_MAX + 64];
-    if (!profile_command(p, t->start_dir, cmd, sizeof(cmd))) {
+    if (p && !profile_command(p, t->start_dir, cmd, sizeof(cmd))) {
         fail(t, "command line too long");
         return;
     }
     PtySpawn spec = {};
-    spec.cmdline = cmd;
+    spec.cmdline = p ? cmd : t->command->cmdline;
     spec.cwd = spawn_cwd(t, p);
-    spec.env = p->env;
+    spec.env = p ? p->env : t->command->env;
     spec.cols = t->term.cols;
     spec.rows = t->term.rows;
     spec.elevated = t->admin;
@@ -207,15 +209,29 @@ static void tab_stop(Tab* t) {
     memset(&t->term, 0, sizeof(t->term));
 }
 
-// `start_dir` is used as given (already resolved: no %VAR% expansion).
-static Tab* tab_create(const Profile* p, bool admin, const char* start_dir) {
-    if (!p || s_tabs.count >= TAB_MAX) return nullptr;
-    Tab* t = (Tab*)malloc(sizeof(Tab));
-    if (!t) return nullptr;
+static void tab_free(Tab* t) {
+    free(t->command);
+    t->~Tab();
+    free(t);
+}
+
+// `start_dir` is used as given (already resolved: no %VAR% expansion). Runs `p`, else (p null) `command`, which the
+// tab then owns (freed here when the tab can't be created).
+static Tab* tab_create(const Profile* p, TabCommand* command, const char* name, bool admin, const char* start_dir) {
+    Tab* t = (p || command) && s_tabs.count < TAB_MAX ? (Tab*)malloc(sizeof(Tab)) : nullptr;
+    if (!t) {
+        free(command);
+        return nullptr;
+    }
     new (t) Tab();          // value-initialized: zeroed fields, atomics constructed
     t->id = ++s_tabs.next_id;
-    str_copy(t->profile_id, sizeof(t->profile_id), p->id);
-    str_copy(t->profile_name, sizeof(t->profile_name), p->name);
+    if (p) {
+        str_copy(t->profile_id, sizeof(t->profile_id), p->id);
+        str_copy(t->profile_name, sizeof(t->profile_name), p->name);
+    } else {
+        t->command = command;
+        str_copy(t->profile_name, sizeof(t->profile_name), name);
+    }
     t->admin = admin;
     str_copy(t->start_dir, sizeof(t->start_dir), start_dir);
     InitializeSRWLock(&t->lock);
@@ -231,7 +247,31 @@ Tab* tabs_open(const Profile* p, bool admin, const char* dir) {
     char resolved[CFG_PATH_MAX];
     if (!config_resolve_dir(dir && *dir ? dir : g_config.default_dir, resolved, sizeof(resolved)))
         tabbar_notify("Start directory too long after expanding %VARIABLES%; using your home folder");
-    return tab_create(p, admin, resolved);
+    return tab_create(p, nullptr, nullptr, admin, resolved);
+}
+
+Tab* tabs_open_command(const char* title, const char* name, const char* cmdline, const char* env, const char* dir,
+                       bool close_on_exit) {
+    if (!cmdline || !cmdline[0]) return nullptr;
+    char start[CFG_PATH_MAX];
+    if (!env) env = "";
+    if (!dir) dir = "";
+    if (!title) title = "";
+    if (!name) name = "";
+    if (strlen(cmdline) >= TAB_CMD_MAX || strlen(env) >= TAB_ENV_MAX || strlen(dir) >= sizeof(start) ||
+        strlen(title) >= sizeof(Tab::custom_title) || strlen(name) >= sizeof(Tab::profile_name))
+        return nullptr;
+    // A missing or unusable folder: the user's profile folder (never sane-term's own working directory).
+    if (!dir[0] || !path_dir_ok_nonblocking(dir)) config_resolve_dir("", start, sizeof(start));
+    else str_copy(start, sizeof(start), dir);
+    TabCommand* c = (TabCommand*)calloc(1, sizeof(TabCommand));
+    if (!c) return nullptr;
+    str_copy(c->cmdline, sizeof(c->cmdline), cmdline);
+    str_copy(c->env, sizeof(c->env), env);
+    c->close_on_exit = close_on_exit;
+    Tab* t = tab_create(nullptr, c, name, false, start);
+    if (t) text_clean(t->custom_title, sizeof(t->custom_title), title);
+    return t;
 }
 
 bool tabs_admin_action_allowed() {
@@ -255,10 +295,9 @@ void tabs_close(Tab* t) {
         s_tabs.active = s_tabs.count ? s_tabs.order[next] : nullptr;
     }
     tab_stop(t);
-    t->~Tab();
-    free(t);
+    tab_free(t);
     app_wake();
-    if (s_tabs.count == 0) app_quit();
+    if (s_tabs.count == 0) app_tabs_empty();
 }
 
 void tabs_restart(Tab* t) {
@@ -272,12 +311,15 @@ void tabs_restart(Tab* t) {
 Tab* tabs_duplicate(Tab* t) {
     if (tabs_index_of(t) < 0) return nullptr;
     if (t->admin && !tabs_admin_action_allowed()) return nullptr;
-    const Profile* p = profiles_find(&g_profiles, t->profile_id);
-    if (!p) return nullptr;
+    const Profile* p = t->command ? nullptr : profiles_find(&g_profiles, t->profile_id);
+    TabCommand* c = t->command ? (TabCommand*)malloc(sizeof(TabCommand)) : nullptr;
+    if (!p && !c) return nullptr;
+    if (c) memcpy(c, t->command, sizeof(*c));
     char dir[CFG_PATH_MAX];
     tab_current_dir(t, dir, sizeof(dir));
-    Tab* d = tab_create(p, t->admin, dir);      // literally: a reported path is never %VAR%-expanded (CFG-10)
+    Tab* d = tab_create(p, c, t->profile_name, t->admin, dir);     // literally: a reported path is never %VAR%-expanded (CFG-10)
     if (d) {
+        if (t->command) str_copy(d->custom_title, sizeof(d->custom_title), t->custom_title);
         // Right after its source instead of at the end.
         tabs_move(d, tabs_index_of(t) + 1);
     }
@@ -324,7 +366,7 @@ static bool process_dir(Tab* t, char* out, u32 cap) {
 void tab_current_dir(Tab* t, char* out, u32 cap) {
     if (!cap) return;
     out[0] = 0;
-    const Profile* p = profiles_find(&g_profiles, t->profile_id);
+    const Profile* p = t->command ? nullptr : profiles_find(&g_profiles, t->profile_id);
     bool found;
     if (tab_elevated(t)) {
         found = process_dir(t, out, cap);       // never the report: it would pick an elevated shell's folder (CFG-2)
@@ -407,7 +449,7 @@ void tabs_poll() {
         if (st == TAB_FAILED) {
             show_failure(t);
         } else {
-            const u8 policy = g_config.close_on_exit;
+            const u8 policy = t->command ? (t->command->close_on_exit ? (u8)CLOSE_ALWAYS : (u8)CLOSE_NEVER) : g_config.close_on_exit;
             if (policy == CLOSE_ALWAYS || (policy == CLOSE_CLEAN && t->exit_code == 0)) {
                 tabs_close(t);
                 continue;
@@ -422,8 +464,9 @@ void tabs_close_all() {
     while (s_tabs.count) {
         Tab* t = s_tabs.order[--s_tabs.count];
         tab_stop(t);
-        t->~Tab();
-        free(t);
+        tab_free(t);
     }
     s_tabs.active = nullptr;
 }
+
+}  // namespace sane

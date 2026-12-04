@@ -6,6 +6,8 @@
 #include <windows.h>
 #include <atomic>
 
+namespace sane {
+
 constexpr u32 PTY_MAX_SIZE = 1000;
 inline u32 pty_clamp_size(u32 v) { return v < 1 ? 1 : (v > PTY_MAX_SIZE ? PTY_MAX_SIZE : v); }
 
@@ -32,6 +34,7 @@ void remote_resize(RemotePty* p, u32 cols, u32 rows);
 void remote_close(RemotePty* p);
 u32 remote_pid(const RemotePty* p);
 void remote_set_test_exe(const wchar_t* exe);
+bool remote_set_broker_exe(const wchar_t* exe);
 
 // ---- pty_env.cpp ------------------------------------------------------------------------------------------------
 // Builds a CREATE_UNICODE_ENVIRONMENT block: `base` (a block as returned by GetEnvironmentStringsW) with the UTF-8
@@ -80,3 +83,5 @@ void join_thread(HANDLE thread, u32 grace_ms, std::atomic<bool>* stop);
 HANDLE start_thread(LPTHREAD_START_ROUTINE fn, void* arg, bool suspended);
 // Creation FILETIME of a process (handle needs PROCESS_QUERY_LIMITED_INFORMATION); 0 on failure.
 u64 process_creation_time(HANDLE process);
+
+}  // namespace sane

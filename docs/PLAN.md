@@ -50,6 +50,11 @@ be triggered by automation) — manual check by the user:
 
 ## Open items (Phase 3+)
 
+- Embed into multi-acc-ade (DESIGN.md §13): submodule + `add_subdirectory`, replace its terminal panel
+  (`terminal_open` → `sane::open_command` / `open_profile`, its `APP_MSG_HOOK` → `dispatch_message`,
+  `ImGui::NewFrame` → `new_frame`), ship `sane-term-broker.exe` next to Overseer.exe. Open decisions (settings file,
+  key routing / hotkey conflicts, strip size, settings page, broker exe): [EMBEDDING.md](EMBEDDING.md).
+
 - De-elevated normal tabs when the GUI itself runs elevated (explorer token + `CreateProcessAsUserW` with the
   pseudoconsole attribute).
 - Reflow of wrapped lines on resize.

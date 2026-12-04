@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+namespace sane {
+
 namespace {
 struct EnvEntry {
     const wchar_t* s;   // "NAME=value"
@@ -125,3 +127,5 @@ bool env_build_block(const wchar_t* base, const char* extras, bool elevated, Vec
     free(wide);
     return ok;
 }
+
+}  // namespace sane

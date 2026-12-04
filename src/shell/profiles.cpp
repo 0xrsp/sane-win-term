@@ -3,6 +3,8 @@
 #include "core/str.h"
 #include <string.h>
 
+namespace sane {
+
 static bool has_space(const char* s) {
     for (; *s; ++s)
         if (*s == ' ' || *s == '\t') return true;
@@ -252,3 +254,5 @@ bool profile_command(const Profile* p, const char* dir, char* out, u32 cap) {
     str_append(out, cap, arg);
     return true;
 }
+
+}  // namespace sane

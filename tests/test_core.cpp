@@ -4,6 +4,8 @@
 #include <windows.h>
 #include <string.h>
 
+using namespace sane;
+
 TEST(test_str_copy, "core: str_copy truncates on UTF-8 boundaries") {
     char buf[5];
     CHECK(str_copy(buf, sizeof(buf), "abc") == 3 && !strcmp(buf, "abc"));

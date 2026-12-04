@@ -4,6 +4,8 @@
 #include "core/types.h"
 #include "term/term.h"
 
+namespace sane {
+
 struct Tab;
 struct Pty;
 
@@ -41,7 +43,7 @@ void term_view_init(TermView* v);
 // else hollow). Mouse: selection, wheel scrollback (or mouse reports), right-click copy / paste.
 void term_view_draw(Tab* tab, bool focused);
 
-// Keyboard, routed by main_gui after the app hotkeys. term_view_key: WM_KEYDOWN / WM_SYSKEYDOWN, true when the key
+// Keyboard, routed by host_input after the app hotkeys. term_view_key: WM_KEYDOWN / WM_SYSKEYDOWN, true when the key
 // was sent (the caller then drops the WM_CHAR TranslateMessage would make). term_view_char: WM_CHAR / WM_SYSCHAR.
 // Keys, chars, pastes and mouse reports for an admin tab are dropped unless app_last_input_trusted().
 bool term_view_key(Tab* tab, u32 vk, u8 mods);
@@ -59,3 +61,5 @@ void term_view_scroll_edge(Tab* tab, bool top);
 
 // Grid size (cells) the terminal area had at its last draw; 120 × 30 before the first one. New tabs start with it.
 void term_view_last_grid(u32* cols, u32* rows);
+
+}  // namespace sane

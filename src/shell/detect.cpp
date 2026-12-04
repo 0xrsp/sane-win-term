@@ -8,6 +8,8 @@
 #include <stdlib.h>
 #include <wchar.h>
 
+namespace sane {
+
 namespace {
 constexpr u32 WPATH_MAX = 1024;
 // Known folder ids, defined here so no uuid.lib is needed.
@@ -180,3 +182,5 @@ bool shell_find_pwsh(char* out, u32 cap, bool* per_user) {
     if (per_user) *per_user = false;
     return pwsh_in_program_files(out, cap) || shell_find_on_path("pwsh.exe", out, cap, per_user);
 }
+
+}  // namespace sane

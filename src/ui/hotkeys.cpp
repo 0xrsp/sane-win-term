@@ -1,14 +1,16 @@
 // App hotkey table + command dispatch (DESIGN.md §8).
-#include "app/hotkeys.h"
-#include "app/app.h"
-#include "app/newtab_ui.h"
-#include "app/settings_ui.h"
-#include "app/tabs.h"
-#include "app/term_view.h"
+#include "ui/hotkeys.h"
+#include "ui/host.h"
+#include "ui/newtab_ui.h"
+#include "ui/settings_ui.h"
+#include "ui/tabs.h"
+#include "ui/term_view.h"
 #include "core/str.h"
 #include "term/input.h"
 #include <windows.h>
 #include <stdio.h>
+
+namespace sane {
 
 constexpr u8 C = KMOD_CTRL, S = KMOD_SHIFT;
 
@@ -155,3 +157,5 @@ const char* hotkey_name(u8 cmd, char* buf, u32 cap) {
     }
     return buf;
 }
+
+}  // namespace sane

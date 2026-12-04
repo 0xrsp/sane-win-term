@@ -3,6 +3,8 @@
 #include "core/str.h"
 #include <stdio.h>
 
+namespace sane {
+
 void win_error_text(const char* prefix, u32 code, char* out, u32 cap) {
     wchar_t msg[512];
     DWORD n = FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr, code, 0, msg,
@@ -82,3 +84,5 @@ u64 process_creation_time(HANDLE process) {
     if (!GetProcessTimes(process, &created, &exited, &kernel, &user)) return 0;
     return ((u64)created.dwHighDateTime << 32) | created.dwLowDateTime;
 }
+
+}  // namespace sane

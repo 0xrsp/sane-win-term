@@ -1,6 +1,8 @@
 // Screen model: printing, wrapping, cursor, erase / insert / delete, scroll regions, scrollback, alt screen, resize.
 #include "test_term_util.h"
 
+using namespace sane;
+
 TEST(test_term_text_wrap, "term: plain text, wrap, pending wrap") {
     Term t;
     CHECK(term_init(&t, 10, 3, 100));

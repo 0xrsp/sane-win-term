@@ -4,6 +4,8 @@
 #include <windows.h>
 #include <string.h>
 
+namespace sane {
+
 void config_defaults(Config* c) {
     memset(c, 0, sizeof(*c));
     str_copy(c->default_profile, sizeof(c->default_profile), "cmd");
@@ -118,3 +120,5 @@ bool config_resolve_dir(const char* dir, char* out, u32 cap) {
     const char* src = dir && dir[0] ? dir : "%USERPROFILE%";
     return str_expand_env(out, cap, src);   // never the unexpanded or a truncated text
 }
+
+}  // namespace sane

@@ -6,6 +6,8 @@
 #include <stdio.h>
 #include <string.h>
 
+using namespace sane;
+
 static void parse_str(Config* c, const char* text) {
     config_defaults(c);
     config_parse(c, text, strlen(text));

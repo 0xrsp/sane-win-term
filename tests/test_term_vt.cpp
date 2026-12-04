@@ -1,6 +1,8 @@
 // Parser: SGR, modes, UTF-8, replies, OSC, ConPTY transcripts fed in any chunking.
 #include "test_term_util.h"
 
+using namespace sane;
+
 namespace {
 
 const char conpty_startup[] =

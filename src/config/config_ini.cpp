@@ -10,6 +10,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+namespace sane {
+
 namespace {
 
 enum Section : u8 { SEC_NONE, SEC_GENERAL, SEC_BOOKMARK, SEC_PROFILE, SEC_STARTUP };
@@ -377,3 +379,5 @@ bool config_write(const Config* c, Vec<char>* out) {
     if (ok) --out->count;
     return ok;
 }
+
+}  // namespace sane

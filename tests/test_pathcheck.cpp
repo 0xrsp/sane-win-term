@@ -5,6 +5,8 @@
 #include <windows.h>
 #include <string.h>
 
+using namespace sane;
+
 static bool local_ok(const char* in, const char* want) {
     char out[256];
     return path_check_local(in, out, sizeof(out)) && !strcmp(out, want);

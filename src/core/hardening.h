@@ -4,6 +4,8 @@
 
 // Run-time DLL loads (delay loads, COM servers, ImGui's LoadLibrary calls) search System32 only; the current
 // directory and the exe's folder are never searched. Static imports get the same through /DEPENDENTLOADFLAG.
+namespace sane {
+
 void harden_dll_search();
 
 // Other processes of the same user can no longer open this process or its threads for anything but query /
@@ -15,3 +17,5 @@ void harden_dll_search();
 // (no remote / low-label images, System32 first) and extension-point (no AppInit DLLs, legacy hooks / IMEs)
 // mitigation policies. Returns false when a step failed (the process still runs).
 bool harden_process();
+
+}  // namespace sane
