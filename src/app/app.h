@@ -30,5 +30,12 @@ void app_quit();
 // UI thread: true when the keyboard / mouse message being handled (or that triggered the current UI action) came
 // from real input — false when another process posted it (PostMessage / SendMessage) or injected it (SendInput),
 // per GetCurrentInputMessageSource. Admin-tab input and actions that start elevated tabs require trusted input
-// (security review BRK-1 / GUI-1 mitigation).
+// (security review BRK-1 / GUI-1 mitigation). Inside an ImGui frame it is false while any untrusted input may be
+// consumed in that frame; outside input handling and frames (start-up) it is true.
 bool app_last_input_trusted();
+// UI thread: a short notice that untrusted input aimed at an admin tab was ignored (rate-limited).
+void app_note_untrusted_input();
+
+// UI thread, start-up (security review BRK-2): while true, tabs_open(..., admin = true, ...) must not start the
+// elevated session (no UAC prompt): the tab opens waiting for a trusted click / Enter, which starts it.
+extern bool g_defer_elevation;
