@@ -1,5 +1,7 @@
-// GUI side of the elevated broker (DESIGN.md §5). One connection per process, started on demand by the first
-// elevated spawn on a worker thread (UAC prompt). Threads of a live connection:
+// GUI side of the elevated broker (DESIGN.md §5). At most one connection per process, started on demand by an
+// elevated spawn on a worker thread (UAC prompt), and closed as soon as no admin session needs it (the last one was
+// closed or its child exited), so the elevated broker never idles as a standing capability; the next elevated spawn
+// launches a new broker. Threads of a live connection:
 //   reader  reads broker frames and dispatches them to sessions by id; on disconnect it tears the connection down
 //           and ends every session that was running in the broker with an error.
 //   writer  sends the queued frames (pty_write / resize / close never block on the pipe).
@@ -10,6 +12,7 @@
 #include "pty/proto.h"
 #include "core/str.h"
 #include <objbase.h>
+#include <sddl.h>
 #include <shellapi.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -38,6 +41,7 @@ struct RemotePty {
     char* cwd;
     char* env;
     u32 cols, rows;                 // latest size, sent with SPAWN
+    u32 spawn_gen;                  // g_conn.lock: connection generation SPAWN went out on (0 = never)
     Vec<u8> early_input;            // typed before SPAWN went out (bounded)
     std::atomic<u32> pid;
     SRWLOCK cb_lock;                // held while a callback runs
@@ -52,6 +56,7 @@ struct Conn {
     SRWLOCK lock;
     CONDITION_VARIABLE wake;        // writer: queue not empty / stop
     ConnState state;
+    u32 generation;                 // counts connections that came up (never 0 while CONN_UP)
     Vec<RemotePty*> sessions;
     u32 next_id;
     HANDLE pipe;                    // broker pipe (overlapped)
@@ -107,9 +112,23 @@ static void queue_spawn(RemotePty* s) {
     }
     WakeConditionVariable(&g_conn.wake);
     s->state = RS_SENT;
+    s->spawn_gen = g_conn.generation;
     bool ok = true;
     queue_input(s, s->early_input.data, s->early_input.count, &ok);
     vec_free(&s->early_input);
+}
+
+// Once no session needs the broker (all closed, ended or failed), closes the connection: the reader tears it down and
+// the broker exits on the broken pipe. Spawns that arrive meanwhile stay pending (CONN_STOPPING) and the reader starts
+// a new broker for them after the teardown.
+static void stop_broker_if_idle() {
+    if (g_conn.state != CONN_UP) return;
+    for (u32 i = 0; i < g_conn.sessions.count; ++i) {
+        const SessionState st = g_conn.sessions.data[i]->state;
+        if (st == RS_PENDING || st == RS_SENT || st == RS_RUNNING) return;
+    }
+    g_conn.state = CONN_STOPPING;
+    SetEvent(g_conn.stop);
 }
 
 // Starts the worker that launches the broker (state must be CONN_NONE). Sessions stay pending until it connects.
@@ -187,7 +206,10 @@ static void dispatch(const ProtoFrame* f) {
         ReleaseSRWLockExclusive(&g_conn.lock);
         return;
     }
-    if (f->type == PROTO_EXITED || f->type == PROTO_SPAWN_FAILED) s->state = RS_ENDED;
+    if (f->type == PROTO_EXITED || f->type == PROTO_SPAWN_FAILED) {
+        s->state = RS_ENDED;
+        stop_broker_if_idle();
+    }
     AcquireSRWLockExclusive(&s->cb_lock);
     ReleaseSRWLockExclusive(&g_conn.lock);
     if (!s->closed && !s->exit_done) {
@@ -242,7 +264,9 @@ static DWORD WINAPI reader_main(void*) {
     u8* buf = (u8*)malloc(65536);
     for (bool ok = ev && buf; ok;) {
         u32 got = 0;
-        ok = pipe_read(g_conn.pipe, buf, 65536, &got, ev, aborts, 2) && proto_reader_feed(&rd, buf, got);
+        // A read that completes at once doesn't look at the aborts: check for a teardown first.
+        ok = WaitForSingleObject(g_conn.stop, 0) == WAIT_TIMEOUT &&
+             pipe_read(g_conn.pipe, buf, 65536, &got, ev, aborts, 2) && proto_reader_feed(&rd, buf, got);
         ProtoFrame f;
         ProtoResult r;
         while (ok && (r = proto_reader_next(&rd, &f)) == PROTO_FRAME) dispatch(&f);
@@ -252,7 +276,8 @@ static DWORD WINAPI reader_main(void*) {
     free(buf);
     if (ev) CloseHandle(ev);
 
-    // Tear down: stop the writer, close the pipe (the broker sees it break and ends its sessions).
+    // Tear down (broker gone, or no session needs it any more): stop the writer, close the pipe (the broker sees it
+    // break, ends its sessions and exits).
     AcquireSRWLockExclusive(&g_conn.lock);
     g_conn.state = CONN_STOPPING;
     g_conn.writer_stop = true;
@@ -308,8 +333,10 @@ static bool wait_for_broker(HANDLE pipe, HANDLE broker, char* err, u32 cap) {
             const HANDLE waits[2] = { ev, broker };
             const DWORD w = WaitForMultipleObjects(2, waits, FALSE, left);
             DWORD dummy = 0;
-            if (w == WAIT_OBJECT_0) connected = GetOverlappedResult(pipe, &ov, &dummy, FALSE) != 0;
-            else {
+            if (w == WAIT_OBJECT_0) {
+                connected = GetOverlappedResult(pipe, &ov, &dummy, FALSE) != 0;
+                if (!connected) e = GetLastError();
+            } else {
                 CancelIoEx(pipe, &ov);
                 GetOverlappedResult(pipe, &ov, &dummy, TRUE);
                 str_copy(err, cap, w == WAIT_OBJECT_0 + 1 ? "The elevated helper exited before connecting"
@@ -317,12 +344,13 @@ static bool wait_for_broker(HANDLE pipe, HANDLE broker, char* err, u32 cap) {
                 break;
             }
         }
-        if (!connected) {
+        // ERROR_NO_DATA: a client connected and already left. Like any other impostor it is dropped below.
+        if (!connected && e != ERROR_NO_DATA) {
             win_error_text("The elevated helper could not connect", e ? e : GetLastError(), err, cap);
             break;
         }
         ULONG client = 0;
-        if (GetNamedPipeClientProcessId(pipe, &client) && client == broker_pid) {
+        if (connected && GetNamedPipeClientProcessId(pipe, &client) && client == broker_pid) {
             ok = true;
             break;
         }
@@ -331,9 +359,53 @@ static bool wait_for_broker(HANDLE pipe, HANDLE broker, char* err, u32 cap) {
             str_copy(err, cap, "The elevated helper did not connect");
             break;
         }
+        if (WaitForSingleObject(broker, 0) == WAIT_OBJECT_0) {
+            str_copy(err, cap, "The elevated helper exited before connecting");
+            break;
+        }
     }
     CloseHandle(ev);
     return ok;
+}
+
+// Security descriptor of the broker pipe: full access for this user (the broker of a split-token admin) and
+// Administrators (a broker running as another admin account), nobody else. LocalFree it; null on failure.
+static PSECURITY_DESCRIPTOR pipe_security() {
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return nullptr;
+    union {
+        TOKEN_USER user;
+        u8 bytes[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
+    } info;
+    DWORD n = 0;
+    wchar_t* sid = nullptr;
+    const bool ok = GetTokenInformation(token, TokenUser, &info, sizeof(info), &n) &&
+                    ConvertSidToStringSidW(info.user.User.Sid, &sid);
+    CloseHandle(token);
+    if (!ok) return nullptr;
+    wchar_t sddl[320];
+    const int len = swprintf(sddl, ARRAY_COUNT(sddl), L"D:P(A;;GA;;;%s)(A;;GA;;;BA)", sid);
+    LocalFree(sid);
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    if (len <= 0 || !ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1, &sd, nullptr)) return nullptr;
+    return sd;
+}
+
+static HANDLE create_pipe(const wchar_t* name, char* err, u32 cap) {
+    PSECURITY_DESCRIPTOR sd = pipe_security();
+    if (!sd) {
+        win_error_text("Could not secure the helper pipe", GetLastError(), err, cap);
+        return nullptr;
+    }
+    SECURITY_ATTRIBUTES sa = { sizeof(sa), sd, FALSE };
+    HANDLE pipe = CreateNamedPipeW(name, PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE | FILE_FLAG_OVERLAPPED,
+                                   PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 65536,
+                                   65536, 0, &sa);
+    const DWORD e = GetLastError();
+    LocalFree(sd);
+    if (pipe != INVALID_HANDLE_VALUE) return pipe;
+    win_error_text("Could not create the helper pipe", e, err, cap);
+    return nullptr;
 }
 
 // Creates the pipe, launches the broker (UAC prompt, or a plain process in test mode) and waits for it.
@@ -343,38 +415,57 @@ static bool launch_broker(HANDLE* out_pipe, HANDLE* out_process, char* err, u32 
         str_copy(err, cap, "Could not start the elevated helper: no random numbers");
         return false;
     }
+    // The broker checks both: a pid alone can be reused while the UAC prompt is open.
+    const DWORD pid = GetCurrentProcessId();
+    const u64 created = process_creation_time(GetCurrentProcess());
+    if (!created) {
+        win_error_text("Could not start the elevated helper", GetLastError(), err, cap);
+        return false;
+    }
     wchar_t name[96];
-    int n = swprintf(name, ARRAY_COUNT(name), L"\\\\.\\pipe\\sane-term-%lu-", GetCurrentProcessId());
+    int n = swprintf(name, ARRAY_COUNT(name), L"\\\\.\\pipe\\sane-term-%lu-", pid);
     for (u32 i = 0; i < 16; ++i) n += swprintf(name + n, ARRAY_COUNT(name) - n, L"%02x", rnd[i]);
-    HANDLE pipe = CreateNamedPipeW(name, PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE | FILE_FLAG_OVERLAPPED,
-                                   PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 65536,
-                                   65536, 0, nullptr);
-    if (pipe == INVALID_HANDLE_VALUE) {
-        win_error_text("Could not create the helper pipe", GetLastError(), err, cap);
+    wchar_t params[192];
+    swprintf(params, ARRAY_COUNT(params), L"--pty-broker %s %lu %016llx", name, pid, (unsigned long long)created);
+
+    constexpr u32 EXE_CAP = 32768;
+    wchar_t* exe = (wchar_t*)malloc(EXE_CAP * sizeof(wchar_t));
+    if (!exe) {
+        str_copy(err, cap, "Out of memory");
+        return false;
+    }
+    AcquireSRWLockShared(&g_conn.lock);
+    const bool test_mode = g_conn.test_mode;
+    wcsncpy_s(exe, EXE_CAP, g_conn.test_exe, _TRUNCATE);
+    ReleaseSRWLockShared(&g_conn.lock);
+    if (!exe[0]) {
+        const DWORD len = GetModuleFileNameW(nullptr, exe, EXE_CAP);
+        if (!len || len >= EXE_CAP) {   // never hand a truncated path to "runas"
+            str_copy(err, cap, "Could not find the path of sane-term.exe");
+            free(exe);
+            return false;
+        }
+    }
+    HANDLE pipe = create_pipe(name, err, cap);
+    if (!pipe) {
+        free(exe);
         return false;
     }
 
-    wchar_t exe[MAX_PATH];
-    AcquireSRWLockShared(&g_conn.lock);
-    const bool test_mode = g_conn.test_mode;
-    wcscpy_s(exe, g_conn.test_exe);
-    ReleaseSRWLockShared(&g_conn.lock);
-    if (!exe[0] && !GetModuleFileNameW(nullptr, exe, MAX_PATH)) exe[0] = 0;
-    wchar_t params[160];
-    swprintf(params, ARRAY_COUNT(params), L"--pty-broker %s %lu", name, GetCurrentProcessId());
-
     HANDLE process = nullptr;
     if (test_mode) {
-        wchar_t cmd[MAX_PATH + 200];
-        swprintf(cmd, ARRAY_COUNT(cmd), L"\"%s\" %s", exe, params);
+        const u32 cmd_cap = EXE_CAP + ARRAY_COUNT(params) + 4;
+        wchar_t* cmd = (wchar_t*)malloc(cmd_cap * sizeof(wchar_t));
         STARTUPINFOW si = { sizeof(si) };
         PROCESS_INFORMATION pi = {};
-        if (CreateProcessW(exe, cmd, nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+        if (cmd && swprintf(cmd, cmd_cap, L"\"%s\" %s", exe, params) > 0 &&
+            CreateProcessW(exe, cmd, nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
             CloseHandle(pi.hThread);
             process = pi.hProcess;
         } else {
-            win_error_text("Could not start the elevated helper", GetLastError(), err, cap);
+            win_error_text("Could not start the elevated helper", cmd ? GetLastError() : ERROR_OUTOFMEMORY, err, cap);
         }
+        free(cmd);
     } else {
         const HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         SHELLEXECUTEINFOW sei = { sizeof(sei) };
@@ -395,6 +486,7 @@ static bool launch_broker(HANDLE* out_pipe, HANDLE* out_process, char* err, u32 
         }
         if (SUCCEEDED(co)) CoUninitialize();
     }
+    free(exe);
     if (!process) {
         CloseHandle(pipe);
         return false;
@@ -425,8 +517,10 @@ static DWORD WINAPI start_main(void*) {
         if (reader) {
             CloseHandle(reader);    // the reader cleans up the connection when it ends
             g_conn.state = CONN_UP;
+            if (++g_conn.generation == 0) ++g_conn.generation;
             for (u32 i = 0; i < g_conn.sessions.count; ++i)
                 if (g_conn.sessions.data[i]->state == RS_PENDING) queue_spawn(g_conn.sessions.data[i]);
+            stop_broker_if_idle();  // every session was closed while the UAC prompt was open
         } else {
             win_error_text("Could not start the elevated helper", GetLastError(), err, sizeof(err));
             if (g_conn.writer) {
@@ -469,14 +563,8 @@ static void free_session(RemotePty* s) {
 }
 
 RemotePty* remote_spawn(const PtySpawn* spec, PtyOutputFn on_output, PtyExitFn on_exit, void* user, char* err, u32 err_cap) {
-    // The broker's own current directory is meaningless to the user: always send one.
-    char here[1024] = "";
-    const char* cwd = spec->cwd && *spec->cwd ? spec->cwd : here;
-    if (cwd == here) {
-        wchar_t w[MAX_PATH];
-        const DWORD n = GetCurrentDirectoryW(MAX_PATH, w);
-        if (n && n < MAX_PATH) utf8_from_wide(here, sizeof(here), w);
-    }
+    // No directory: the broker starts the child in its user's profile directory (never this process's directory).
+    const char* cwd = spec->cwd ? spec->cwd : "";
     const char* env = spec->env ? spec->env : "";
     const size_t lc = strlen(spec->cmdline), lw = strlen(cwd), le = strlen(env);
     if (lc == 0 || lc > PROTO_MAX_CMDLINE || lw > PROTO_MAX_CWD || le > PROTO_MAX_ENV) {
@@ -520,6 +608,7 @@ RemotePty* remote_spawn(const PtySpawn* spec, PtyOutputFn on_output, PtyExitFn o
     if (g_conn.state == CONN_UP) queue_spawn(s);
     else if (g_conn.state == CONN_NONE) start_connecting();
     const bool failed = s->state == RS_FAILED;
+    if (failed) stop_broker_if_idle();
     ReleaseSRWLockExclusive(&g_conn.lock);
     if (failed) {   // report asynchronously like every elevated failure
         HANDLE t = start_thread(deliver_failures_main, nullptr, false);
@@ -553,7 +642,9 @@ void remote_close(RemotePty* s) {
     if (!s) return;
     AcquireSRWLockExclusive(&g_conn.lock);
     const bool running = s->state == RS_SENT || s->state == RS_RUNNING;
-    if (running) queue_frame(s->id, PROTO_CLOSE, nullptr, 0);
+    // Also when the child already exited: the broker frees a session only on CLOSE.
+    const bool on_broker = s->spawn_gen == g_conn.generation && g_conn.state == CONN_UP;
+    if (running || on_broker) queue_frame(s->id, PROTO_CLOSE, nullptr, 0);
     ReleaseSRWLockExclusive(&g_conn.lock);
     // The broker closes the session and answers EXITED, which delivers on_exit on the reader thread.
     if (running) WaitForSingleObject(s->exit_event, CLOSE_WAIT_MS);
@@ -564,6 +655,7 @@ void remote_close(RemotePty* s) {
             g_conn.sessions.data[i] = g_conn.sessions.data[--g_conn.sessions.count];
             break;
         }
+    stop_broker_if_idle();
     ReleaseSRWLockExclusive(&g_conn.lock);
     // Out of the table: no new callback can start. If on_exit hasn't run (still waiting for UAC, or the broker
     // didn't answer), run it now on a helper thread so it stays the last callback, exactly once.

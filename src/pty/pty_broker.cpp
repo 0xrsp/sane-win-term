@@ -1,8 +1,9 @@
-// The elevated broker process (`sane-term.exe --pty-broker <pipe> <gui-pid>`, DESIGN.md §5). It connects to the
-// GUI's pipe as the only client, checks that the pipe server is the GUI it was started for, and hosts local ConPTY
-// sessions on the GUI's behalf until the pipe breaks or the GUI exits. Frames from the GUI are validated by the
-// protocol reader; a malformed one ends the broker. The main thread reads and dispatches; session threads write
-// OUTPUT / EXITED frames under one write lock.
+// The elevated broker process (`sane-term.exe --pty-broker <pipe> <gui-pid> <gui-creation-time>`, DESIGN.md §5). It
+// connects to the GUI's pipe as the only client, checks that the pipe server is the GUI it was started for (pid and
+// creation time), and hosts local ConPTY sessions on the GUI's behalf until the pipe breaks or the GUI exits; the GUI
+// closes the pipe when its last admin session ends. Frames from the GUI are validated by the protocol reader; a
+// malformed one ends the broker. The main thread reads and dispatches; session threads write OUTPUT / EXITED frames
+// under one write lock. Sessions whose child exited stay until the GUI's CLOSE.
 #include "pty/pty_internal.h"
 #include "pty/proto.h"
 #include "core/str.h"
@@ -92,7 +93,7 @@ static void handle_spawn(const ProtoFrame* f) {
     env[m.env_len] = 0;
 
     s->id = f->session;
-    PtySpawn spec = { cmd, cwd, env, m.cols, m.rows, false };
+    PtySpawn spec = { cmd, cwd, env, m.cols, m.rows, true };    // elevated: hardened environment and program path
     char err[512] = "";
     s->pty = local_spawn(&spec, on_session_output, on_session_exit, s, err, sizeof(err));
     free(strs);
@@ -136,20 +137,65 @@ static HANDLE open_pipe(const wchar_t* name) {
     return nullptr;
 }
 
-int pty_broker_main(int argc, wchar_t** argv) {
-    int at = -1;
-    for (int i = 1; i < argc; ++i)
-        if (!wcscmp(argv[i], L"--pty-broker")) at = i;
-    if (at < 0 || at + 2 >= argc) return 2;
-    const wchar_t* name = argv[at + 1];
-    const size_t prefix = ARRAY_COUNT(PIPE_PREFIX) - 1;
-    if (wcsncmp(name, PIPE_PREFIX, prefix) != 0 || wcslen(name) > 200) return 2;
-    wchar_t* end = nullptr;
-    const unsigned long gui_pid = wcstoul(argv[at + 2], &end, 10);
-    if (!gui_pid || !end || *end) return 2;
+static bool is_lower_hex(wchar_t c) { return (c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'f'); }
 
+// Decimal without sign or leading zeros, 1 .. 0xFFFFFFFF.
+static bool parse_pid(const wchar_t* s, u32* out) {
+    u64 v = 0;
+    u32 n = 0;
+    for (; s[n]; ++n) {
+        if (s[n] < L'0' || s[n] > L'9' || n >= 10) return false;
+        v = v * 10 + (u32)(s[n] - L'0');
+    }
+    if (!n || s[0] == L'0' || v > 0xFFFFFFFFu) return false;
+    *out = (u32)v;
+    return true;
+}
+
+bool broker_parse_args(int argc, wchar_t** argv, const wchar_t** pipe, u32* gui_pid, u64* gui_created) {
+    if (argc != 5 || !argv || !argv[1] || !argv[2] || !argv[3] || !argv[4]) return false;
+    if (wcscmp(argv[1], L"--pty-broker") != 0 || !parse_pid(argv[3], gui_pid)) return false;
+    u64 t = 0;
+    u32 n = 0;
+    for (; argv[4][n]; ++n) {
+        if (n >= 16 || !is_lower_hex(argv[4][n])) return false;
+        t = (t << 4) | (u64)(argv[4][n] <= L'9' ? argv[4][n] - L'0' : argv[4][n] - L'a' + 10);
+    }
+    if (n != 16 || !t) return false;
+    // \\.\pipe\sane-term-<pid>-<32 lowercase hex>, with the same pid.
+    const wchar_t* name = argv[2];
+    const size_t prefix = ARRAY_COUNT(PIPE_PREFIX) - 1;
+    const size_t pid_len = wcslen(argv[3]);
+    if (wcsncmp(name, PIPE_PREFIX, prefix) != 0 || wcsncmp(name + prefix, argv[3], pid_len) != 0) return false;
+    const wchar_t* rnd = name + prefix + pid_len;
+    if (*rnd++ != L'-') return false;
+    for (u32 i = 0; i < 32; ++i)
+        if (!is_lower_hex(rnd[i])) return false;    // also stops at the terminating NUL
+    if (rnd[32]) return false;
+    *pipe = name;
+    *gui_created = t;
+    return true;
+}
+
+int pty_broker_main(int argc, wchar_t** argv) {
+    // Nothing this process loads later comes from the exe's directory or the current directory.
+    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
+    wchar_t sys[MAX_PATH];
+    const UINT sys_len = GetSystemDirectoryW(sys, MAX_PATH);
+    if (sys_len && sys_len < MAX_PATH) SetCurrentDirectoryW(sys);
+
+    const wchar_t* name = nullptr;
+    u32 gui_pid = 0;
+    u64 gui_created = 0;
+    if (!broker_parse_args(argc, argv, &name, &gui_pid, &gui_created)) return 2;
+
+    // The pid alone could name another process by now (the UAC prompt may have been open for minutes).
     g_broker.gui = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, gui_pid);
     if (!g_broker.gui) return 3;
+    if (process_creation_time(g_broker.gui) != gui_created) {
+        CloseHandle(g_broker.gui);
+        return 3;
+    }
     g_broker.pipe = open_pipe(name);
     ULONG server_pid = 0;
     if (!g_broker.pipe || !GetNamedPipeServerProcessId(g_broker.pipe, &server_pid) || server_pid != gui_pid) {

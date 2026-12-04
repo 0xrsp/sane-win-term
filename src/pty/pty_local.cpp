@@ -106,6 +106,27 @@ static DWORD WINAPI writer_main(void* arg) {
     return 0;
 }
 
+// Start directory when none is given: the user's profile (Windows' own default for a new console), so a child never
+// runs in, and an elevated cmd.exe never searches, whatever directory this process was started from.
+static void default_dir(wchar_t* out, u32 cap) {
+    const DWORD n = GetEnvironmentVariableW(L"USERPROFILE", out, cap);
+    if (n && n < cap) {
+        const DWORD a = GetFileAttributesW(out);
+        if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) && out[0] && out[1] == L':') return;
+    }
+    const UINT s = GetSystemDirectoryW(out, cap);
+    if (!s || s >= cap) out[0] = 0;
+}
+
+static void start_error(const char* cmdline, ResolveResult r, char* err, u32 err_cap) {
+    char what[300] = "Could not start ";
+    str_append(what, sizeof(what), cmdline);
+    if (r == RESOLVE_NOT_FOUND || r == RESOLVE_EMPTY) return win_error_text(what, ERROR_FILE_NOT_FOUND, err, err_cap);
+    str_copy(err, err_cap, what);
+    str_append(err, err_cap, r == RESOLVE_RELATIVE ? ": use an absolute program path or a program name found on PATH"
+                                                   : ": quote the program path (it contains spaces)");
+}
+
 static void free_session(LocalPty* p) {
     if (p->hpc) ClosePseudoConsole(p->hpc);
     const HANDLE hs[] = { p->input, p->output, p->process, p->close_event, p->reader, p->waiter, p->writer };
@@ -119,12 +140,14 @@ LocalPty* local_spawn(const PtySpawn* spec, PtyOutputFn on_output, PtyExitFn on_
     constexpr u32 CMD_CAP = 32768;
     wchar_t* cmd = (wchar_t*)malloc(CMD_CAP * sizeof(wchar_t));
     wchar_t* cwd = (wchar_t*)malloc(CMD_CAP * sizeof(wchar_t));
+    wchar_t* app = (wchar_t*)malloc(CMD_CAP * sizeof(wchar_t));
     LocalPty* p = (LocalPty*)calloc(1, sizeof(LocalPty));
+    const bool elevated = spec->elevated || pty_process_elevated();
     Vec<wchar_t> env = {};
     HANDLE in_read = nullptr, out_write = nullptr;
     void* attrs = nullptr;
     bool ok = false;
-    if (!cmd || !cwd || !p) {
+    if (!cmd || !cwd || !app || !p) {
         str_copy(err, err_cap, "Out of memory");
         goto done;
     }
@@ -142,9 +165,21 @@ LocalPty* local_spawn(const PtySpawn* spec, PtyOutputFn on_output, PtyExitFn on_
         str_copy(err, err_cap, "The start directory is too long");
         goto done;
     }
+    if (!cwd[0]) default_dir(cwd, CMD_CAP);
+    {
+        wchar_t* dirs = resolve_search_dirs();
+        wchar_t pathext[64];
+        resolve_pathext(pathext, ARRAY_COUNT(pathext));
+        const ResolveResult r = dirs ? resolve_program(cmd, dirs, pathext, elevated, app, CMD_CAP) : RESOLVE_NOT_FOUND;
+        free(dirs);
+        if (r != RESOLVE_OK) {
+            start_error(spec->cmdline, r, err, err_cap);
+            goto done;
+        }
+    }
     {
         wchar_t* base = GetEnvironmentStringsW();
-        const bool env_ok = env_build_block(base, spec->env, &env);
+        const bool env_ok = env_build_block(base, spec->env, elevated, &env);
         if (base) FreeEnvironmentStringsW(base);
         if (!env_ok) {
             str_copy(err, err_cap, "Could not build the environment (too large)");
@@ -188,7 +223,7 @@ LocalPty* local_spawn(const PtySpawn* spec, PtyOutputFn on_output, PtyExitFn on_
         si.StartupInfo.hStdInput = si.StartupInfo.hStdOutput = si.StartupInfo.hStdError = INVALID_HANDLE_VALUE;
         si.lpAttributeList = list;
         PROCESS_INFORMATION pi = {};
-        if (!CreateProcessW(nullptr, cmd, nullptr, nullptr, FALSE, EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
+        if (!CreateProcessW(app, cmd, nullptr, nullptr, FALSE, EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
                             env.data, cwd[0] ? cwd : nullptr, &si.StartupInfo, &pi)) {
             const DWORD e = GetLastError();
             char what[300] = "Could not start ";
@@ -232,6 +267,7 @@ done:
     vec_free(&env);
     free(cmd);
     free(cwd);
+    free(app);
     if (!ok && p) {
         free_session(p);
         p = nullptr;

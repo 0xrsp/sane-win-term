@@ -167,18 +167,18 @@ static bool block_equals(const Vec<wchar_t>& v, const wchar_t* expect, u32 expec
 TEST(test_env_block, "pty: environment block merge + sort") {
     Vec<wchar_t> out = {};
     static const wchar_t base[] = L"=C:=C:\\x\0Path=C:\\w\0b=2\0A=1\0";
-    CHECK(env_build_block(base, "a=x\nC=3\r\n\nnoequals\n=bad\nPATH=C:\\new", &out));
+    CHECK(env_build_block(base, "a=x\nC=3\r\n\nnoequals\n=bad\nPATH=C:\\new", false, &out));
     static const wchar_t expect[] = L"=C:=C:\\x\0a=x\0b=2\0C=3\0PATH=C:\\new\0";
     CHECK(block_equals(out, expect, ARRAY_COUNT(expect)));
 
-    CHECK(env_build_block(base, nullptr, &out));
+    CHECK(env_build_block(base, nullptr, false, &out));
     static const wchar_t expect2[] = L"=C:=C:\\x\0A=1\0b=2\0Path=C:\\w\0";
     CHECK(block_equals(out, expect2, ARRAY_COUNT(expect2)));
 
     static const wchar_t empty[] = L"\0";
-    CHECK(env_build_block(empty, "", &out));
+    CHECK(env_build_block(empty, "", false, &out));
     CHECK(out.count == 2 && out.data[0] == 0 && out.data[1] == 0);
-    CHECK(env_build_block(empty, "X=\xC3\xA9", &out));
+    CHECK(env_build_block(empty, "X=\xC3\xA9", false, &out));
     static const wchar_t expect3[] = L"X=\u00e9\0";
     CHECK(block_equals(out, expect3, ARRAY_COUNT(expect3)));
     vec_free(&out);

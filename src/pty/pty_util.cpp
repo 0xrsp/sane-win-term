@@ -76,3 +76,9 @@ HANDLE start_thread(LPTHREAD_START_ROUTINE fn, void* arg, bool suspended) {
     const DWORD flags = STACK_SIZE_PARAM_IS_A_RESERVATION | (suspended ? CREATE_SUSPENDED : 0);
     return CreateThread(nullptr, 256 * 1024, fn, arg, flags, nullptr);
 }
+
+u64 process_creation_time(HANDLE process) {
+    FILETIME created, exited, kernel, user;
+    if (!GetProcessTimes(process, &created, &exited, &kernel, &user)) return 0;
+    return ((u64)created.dwHighDateTime << 32) | created.dwLowDateTime;
+}
