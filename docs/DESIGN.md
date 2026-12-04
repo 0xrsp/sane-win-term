@@ -174,20 +174,42 @@ Dir=K:\source                   ; empty = DefaultDir
 - Window: `WS_OVERLAPPEDWINDOW` with our own title bar (`app/titlebar.cpp`): `WM_NCCALCSIZE` removes only the
   caption (DefWindowProc's left / right / bottom frame kept; inset by the frame thickness at the top when maximized),
   so snap, animations, the taskbar and DWM dark mode / rounded corners / border stay native. One row at the top,
-  32 px at 100 % (DPI-scaled): ImGui tab bar (bottom-aligned; drag to reorder, middle-click / × closes, admin tabs
-  tinted with the error color and labeled "Admin"; label `[n] <short> <title>` — n = position for Ctrl+n, short =
-  the title's last `/` or `\` component, omitted for renamed tabs and path-less titles), `+` (new-tab dropdown)
-  right after the tabs, free space, `⚙`
-  (settings), then our minimize / maximize-restore / close buttons (46 px each, drawn with ImDrawList; close hover
-  #C42B1C). The row dims while the window is inactive; a 1 px top line in the border color when not maximized.
+  32 px at 100 % (DPI-scaled): our own tab strip (`app/tabbar.cpp`, bottom-aligned; drag to reorder, middle-click /
+  × closes, right-click menu; admin tabs carry a small red "Admin" pill — a dot when the tab is too narrow; label
+  `[n] <short> <title>` — n = position for Ctrl+n, drawn dimmer, short = the title's last `/` or `\` component,
+  omitted for renamed tabs and path-less titles; tabs shrink to share the width down to 88 px, then the strip
+  scrolls with ‹ › buttons and the mouse wheel and keeps the active tab in view), `+` (new-tab dropdown) right after
+  the tabs, free space, the settings gear, then our minimize / maximize-restore / close buttons (46 px each, drawn
+  with ImDrawList; close hover #C42B1C). The row dims while the window is inactive; a 1 px top line in the border
+  color when not maximized.
   `WM_NCHITTEST`: top band (frame thickness, not maximized) → `HTTOP*`; caption buttons → `HTMINBUTTON` /
   `HTMAXBUTTON` (Windows 11 Snap Layouts flyout) / `HTCLOSE`; clickable items the UI published last frame (tabs,
-  `+`, tab-bar scroll arrows, `⚙`) and ImGui windows reaching into the row (popups, settings) → `HTCLIENT`; the
+  `+`, the strip's scroll buttons, the gear) and ImGui windows reaching into the row (popups, settings) → `HTCLIENT`; the
   rest of the row → `HTCAPTION` (drag, double-click maximize, right-click system menu, Aero Snap from
   DefWindowProc). The caption buttons' hover / press come from `WM_NCMOUSEMOVE` / `WM_NCLBUTTON*` /
   `WM_NCMOUSELEAVE`; DefWindowProc never sees a click on them. A click on the caption closes open ImGui popups.
   Window text (taskbar, Alt+Tab): `<active tab title> - sane-term` (`Administrator: ` prefix when elevated). The
   rest of the window is the active tab's terminal.
+- Look (`app/theme.cpp`, `app/ui_draw.cpp`): two palettes, Light and Dark; *Follow Windows* (default) picks one
+  from `AppsUseLightTheme` and follows `WM_SETTINGCHANGE`. One neutral ramp + one accent per mode:
+
+  | | page (title row) | surface (popups, settings) | field | border | text / secondary | accent |
+  |---|---|---|---|---|---|---|
+  | Dark | #1B1B1B | #242424 | #2C2C2C | #383838 | #E8E8E8 / #9B9B9B | #4A90E2 |
+  | Light | #F3F3F3 | #FFFFFF | #FDFDFD | #DEDEDE | #1A1A1A / #6B6B6B | #0A64D8 |
+
+  Hover / press are overlays of the text color (≈ 6 % / 10 %), so they work on any background. Flat everywhere:
+  1 px hairline borders, 6 px control rounding, 8 px popups, 10 px settings / dialogs, a soft shadow outside
+  popups and dialogs (concentric hairlines, nothing drawn inside the window), thin rounded scrollbars, no ImGui
+  title bars or grips. Inter 14 px for UI text, Segoe UI Semibold for titles (18 px) and section labels (13 px,
+  secondary color). The terminal area keeps its scheme colors; the active tab is filled with the scheme background
+  (rounded top, flared bottom corners) so it flows into the terminal, with the scheme foreground as text; inactive
+  tabs are unfilled with secondary text, a rounded hover fill and hairline separators between quiet tabs.
+  Custom-drawn: tabs, vector icons (gear, +, ×, chevrons, check), menu / combo rows (rounded highlight inset from
+  the popup edge, accent bar on the selected row, shortcut / path right-aligned in the secondary color), combo
+  fields (chevron, accent outline while open), text fields' accent focus ring, checkboxes / radios (accent fill),
+  segmented control (theme), slider (font size), sidebar pills, pill buttons, dialog headers (title + ×). Settings
+  and the New tab / rename dialogs use them; plain ImGui buttons, inputs and tables are styled flat by the theme.
 - Start-up: `--profile` / `--admin` / `--dir` on the command line open that one tab. Otherwise the `[StartupTab]`
   list opens in order (unknown profile → the default profile, empty dir → the default dir), the first one active;
   with no list (or when none could open) one tab with the default shell / admin / directory. Settings → Startup:
@@ -236,12 +258,15 @@ Dir=K:\source                   ; empty = DefaultDir
   the first tab once it runs; `\r`, `\n`, `\e`, `\t` escapes), `--shot <file.png> [--after <ms>]` (PrintWindow of the
   app window only), `--exit-after <ms>`, `--profile <id> [--admin] [--dir <path>]` (initial tab instead of the
   defaults and the start-up list; also the user-facing command line), `--open
-  menu|dialog|settings|settings-startup|tabmenu` (opens the `+` dropdown, the New tab dialog, the settings — General
-  or Startup page — or the active tab's context menu on the third frame, for screenshots), `--maximized`
+  menu|dialog|settings[-startup|-bookmarks|-profiles|-appearance]|tabmenu|rename` (opens the `+` dropdown, the New
+  tab dialog, a settings page, or the active tab's context menu / rename popup once the start-up tab settled, then
+  draws a few more frames so auto-sized windows fit, for screenshots), `--maximized`
   (start maximized; in a scripted run the maximized geometry is applied without activating the window),
   `--theme system|light|dark` (overrides the config's theme, not saved), `--tabs N` (N more default tabs after the
-  start-up ones). `--shot` / `--exit-after` runs show the window without activating it and ignore real mouse /
-  keyboard input (the caption buttons don't react; their area hit-tests as client).
+  start-up ones), and for scripted runs only: `--fake-admin N` (tab N is drawn as an admin tab; nothing is
+  elevated — scripted runs ignore input, so the flag is never acted on), `--look-active` (draw the title row as in
+  the foreground window instead of dimmed). `--shot` / `--exit-after` runs show the window without activating it
+  and ignore real mouse / keyboard input (the caption buttons don't react; their area hit-tests as client).
 
 ## 10. Decision log
 
@@ -257,7 +282,7 @@ Dir=K:\source                   ; empty = DefaultDir
 6. Tab order lives in `app/tabs.cpp`, not in ImGui: the tab bar is not `Reorderable`; each frame ImGui's order of
    known tabs is overwritten with ours (ImGui only sorts by submission order when a tab is added), and dragging is
    done by `app/tabbar.cpp`. So "Duplicate" can insert next to its source and hotkeys can activate any tab, with
-   ImGui following via `SetSelected`.
+   ImGui following via `SetSelected`. (The ImGui tab bar is gone since 12; the order still lives in tabs.cpp.)
 7. Box drawing / block elements (U+2500–U+259F) and Powerline arrows (U+E0B0–E0B3) are drawn as shapes
    (`app/box_glyphs.cpp`), not font glyphs: font glyphs leave seams between cells and Cascadia Mono has no
    Powerline glyphs.
@@ -275,6 +300,16 @@ Dir=K:\source                   ; empty = DefaultDir
     Startup page (a 16-row table would crowd General). Switching to "one tab" empties the list but keeps a copy while
     the settings window is open, so switching back restores it. Renaming a custom profile updates the entries that
     use it, like the default profile.
+12. Own look instead of styled stock ImGui widgets (§8): ImGui's tab bar, combo arrow, checkbox, title bar, selectable
+    and separator looks can't be made flat / Windows-11-like by colors and sizes alone, so the title row and the
+    widgets that showed through are custom-drawn on ImGui's item protocol (ItemAdd / ButtonBehavior: ids, disabled
+    state, tooltips, keyboard navigation keep working) in `app/ui_draw.cpp`; plain buttons, text fields and tables
+    stay ImGui's, styled flat. The tab strip is our own (supersedes the ImGui tab bar of 6): tabs.cpp's order is
+    drawn as is and selection is simply `tabs_active()`, so the order overwrite and the `SetSelected` forcing are
+    gone; shrinking / scrolling and the close / middle-click / context-menu / drag behavior are reimplemented in
+    `app/tabbar.cpp`. Only Light and Dark exist (+ Follow Windows); headings use Segoe UI Semibold from
+    `%WINDIR%\Fonts` because Inter is embedded in one weight only. Icons are vector geometry (crisp at any DPI), not
+    font glyphs.
 
 ## 11. Implementation notes (Phase 1 interpretations)
 
