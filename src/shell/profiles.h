@@ -32,6 +32,10 @@ const Profile* profiles_default(const ProfileList* list, const Config* cfg);
 // directory, WSL adds `--cd "<dir>"`. Returns false when it doesn't fit.
 bool profile_command(const Profile* p, const char* dir, char* out, u32 cap);
 
+// `path` as one command-line token: wrapped in double quotes when it contains spaces / tabs and isn't quoted yet.
+// Returns false when it doesn't fit.
+bool shell_quote_path(const char* path, char* out, u32 cap);
+
 // Detection pieces (exposed for tests).
 bool shell_find_git_bash(char* out, u32 cap);   // path of <Git>\bin\bash.exe
 bool shell_find_pwsh(char* out, u32 cap);       // path of pwsh.exe (newest under %ProgramFiles%\PowerShell, or PATH)
