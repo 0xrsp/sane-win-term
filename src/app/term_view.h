@@ -5,6 +5,7 @@
 #include "term/term.h"
 
 struct Tab;
+struct Pty;
 
 struct TermView {
     u64 scroll;                 // lines scrolled back from the bottom (0 = follow output)
@@ -15,6 +16,22 @@ struct TermView {
     f64 blink_start;            // cursor blink phase (reset on input)
     u32 cols, rows;             // size last applied to the term + pty
     bool focused;               // last focus state reported (focus events)
+
+    // Scroll position kept on the same absolute top line while output arrives (values from the last draw).
+    u64 anchor_abs;             // absolute line at the top of the view
+    u64 bottom_top_abs;         // absolute line at the top when following the output (scroll == 0)
+    u64 max_scroll;             // scrollback lines available
+    f32 wheel_acc;              // fractional wheel lines / notches not applied yet
+    // Mouse selection / reporting state.
+    TermPos word_a, word_b;     // unit (word / line) under the double / triple click; dragging extends by units
+    TermPos drag_pos;           // last cell the selection was updated for
+    f64 autoscroll_at;          // next auto-scroll step while drag-selecting outside the grid
+    u8 mouse_down;              // buttons reported as pressed to the app (bit per button, mouse mode)
+    i32 mouse_col, mouse_row;   // last cell reported (motion dedupe)
+    f32 sb_grab;                // scrollbar drag: grab offset inside the thumb
+    bool alt_screen;            // alternate screen shown at the last draw (selection dropped on switch)
+    f64 flash_until;            // visual bell
+    Pty* pty_sized;             // the pty that last got the grid size (a restarted tab gets a new one)
 };
 
 void term_view_init(TermView* v);
