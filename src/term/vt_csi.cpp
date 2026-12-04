@@ -317,10 +317,7 @@ void vt_csi_dispatch(Term* t, u8 final) {
         if (p->n_params <= 1) scr_scroll_down(t, t->scroll_top, t->scroll_bottom, n);    // more = mouse tracking
         break;
     case 'b':
-        if (t->vt.last_printed) {      // capped at a screenful
-            const u32 ch = t->vt.last_printed, count = n < t->cols * t->rows ? n : t->cols * t->rows;
-            for (u32 i = 0; i < count; ++i) scr_print(t, ch);
-        }
+        if (t->vt.last_printed) scr_repeat(t, t->vt.last_printed, n < t->cols * t->rows ? n : t->cols * t->rows);   // ≤ a screenful
         break;
     case 'c':
         if (arg0(p, 0) == 0) scr_reply(t, "\x1b[?1;2c", 7);

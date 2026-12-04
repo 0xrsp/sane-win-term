@@ -6,10 +6,12 @@
 #include "app/schemes.h"
 #include "app/tabs.h"
 #include "app/theme.h"
+#include "app/ui_draw.h"
 #include "core/timer.h"
 #include "imgui.h"
 #include "term/input.h"
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <windows.h>
@@ -19,6 +21,11 @@ namespace {
 constexpr f64 kBlinkPhase = 0.53;           // seconds on / off
 constexpr f64 kBlinkIdleStop = 30.0;        // stop blinking (solid cursor) this long after the last input
 constexpr const char* kWordChars = "_-./\\:~@";
+constexpr u32 kPasteMax = 1 * MiB;          // larger clipboard text is refused (GUI-8)
+constexpr u32 kPasteWarnBytes = 5 * 1024;   // pastes above this (or of more than one line) ask first (GUI-2)
+constexpr u32 kPreviewLines = 20;           // paste confirmation: lines shown
+constexpr u32 kPreviewCols = 200;           // ... and characters per line
+constexpr u32 kGlyphLoadsPerFrame = 256;    // new glyphs rasterized per frame; the rest come next frame (TERM-6)
 
 // What the draw needs from the Term, copied under the shared lock so drawing runs unlocked.
 struct Snapshot {
@@ -62,6 +69,10 @@ static u32 mix_rgb(u32 a, u32 b, f32 t) {      // a → b by t
 static bool pos_less(TermPos a, TermPos b) { return a.line < b.line || (a.line == b.line && a.col < b.col); }
 
 static bool can_input(const Tab* tab) { return tab && tab->pty && tab->state.load() == TAB_RUNNING; }
+
+// Admin tabs take keys, pastes and mouse reports only from real input: another process posting or injecting
+// messages into this (medium-integrity) window must not type into an elevated shell (GUI-1).
+static bool input_trusted(const Tab* tab) { return !tab->admin || app_last_input_trusted(); }
 
 static void send(Tab* tab, const void* data, u32 len) {
     if (len && can_input(tab)) pty_write(tab->pty, data, len);
@@ -119,17 +130,23 @@ static void clipboard_set(const char* s, u32 len) {
     CloseClipboard();
 }
 
-// Clipboard text as UTF-8 (malloc'd, caller frees); null when empty / unavailable.
-static char* clipboard_get(u32* out_len) {
+// Clipboard text as UTF-8 (malloc'd, caller frees); null when empty / unavailable, or when it is longer than
+// kPasteMax bytes (*too_large set; nothing that big is allocated).
+static char* clipboard_get(u32* out_len, bool* too_large) {
     *out_len = 0;
+    *too_large = false;
     if (!IsClipboardFormatAvailable(CF_UNICODETEXT) || !open_clipboard()) return nullptr;
     char* s = nullptr;
     if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) {
         if (const wchar_t* w = (const wchar_t*)GlobalLock(h)) {
-            size_t wl = wcsnlen(w, GlobalSize(h) / sizeof(wchar_t));
-            if (wl > 64 * MiB) wl = 64 * MiB;       // keeps the UTF-8 length well inside u32 / int
-            const int n = wl ? WideCharToMultiByte(CP_UTF8, 0, w, (int)wl, nullptr, 0, nullptr, nullptr) : 0;
-            if (n > 0 && (s = (char*)malloc((size_t)n + 1)) != nullptr) {
+            // Every UTF-16 unit is at least one UTF-8 byte: more than kPasteMax units is too large unconverted.
+            size_t units = GlobalSize(h) / sizeof(wchar_t);
+            if (units > (size_t)kPasteMax + 1) units = (size_t)kPasteMax + 1;
+            const size_t wl = wcsnlen(w, units);
+            const int n = wl && wl <= kPasteMax ? WideCharToMultiByte(CP_UTF8, 0, w, (int)wl, nullptr, 0, nullptr, nullptr) : 0;
+            if (wl > kPasteMax || (u32)n > kPasteMax) {
+                *too_large = true;
+            } else if (n > 0 && (s = (char*)malloc((size_t)n + 1)) != nullptr) {
                 WideCharToMultiByte(CP_UTF8, 0, w, (int)wl, s, n, nullptr, nullptr);
                 s[n] = 0;
                 *out_len = (u32)n;
@@ -170,6 +187,7 @@ void term_view_init(TermView* v) {
 
 bool term_view_key(Tab* tab, u32 vk, u8 mods) {
     if (!can_input(tab)) return false;
+    if (!input_trusted(tab)) return true;       // consumed: no WM_CHAR follows either
     char buf[64];
     AcquireSRWLockShared(&tab->lock);
     const u32 n = input_key(&tab->term, vk, mods, buf, sizeof(buf));
@@ -181,7 +199,7 @@ bool term_view_key(Tab* tab, u32 vk, u8 mods) {
 }
 
 void term_view_char(Tab* tab, u32 cp, u8 mods) {
-    if (!can_input(tab)) return;
+    if (!can_input(tab) || !input_trusted(tab)) return;
     char buf[16];
     const u32 n = input_char(cp, mods, buf, sizeof(buf));
     if (!n) return;
@@ -195,22 +213,224 @@ void term_view_copy(Tab* tab) {
     if (tab) copy_selection(tab, true);
 }
 
-void term_view_paste(Tab* tab) {
-    if (!can_input(tab)) return;
-    u32 len = 0;
-    char* text = clipboard_get(&len);
-    if (!text) return;
-    const u32 cap = len + 32;       // newline normalization never grows; bracketing adds 12 bytes
-    char* out = (char*)malloc(cap);
-    if (out) {
-        AcquireSRWLockShared(&tab->lock);
-        const u32 n = input_paste(&tab->term, text, len, out, cap);
-        ReleaseSRWLockShared(&tab->lock);
-        if (n < cap) send(tab, out, n);
-        free(out);
+// ---- paste: size cap, confirmation (GUI-2 / GUI-8) -------------------------------------------------------
+
+namespace {
+struct PasteDialog {
+    bool open_request;
+    u32 tab_id;
+    char* text;             // malloc'd UTF-8 to paste; null = no dialog
+    u32 len, lines;
+    bool dont_ask;
+    char* preview;          // malloc'd: the first kPreviewLines lines, control characters as visible symbols
+    u32 preview_lines;
+};
+}  // namespace
+static PasteDialog s_paste;
+static const char* const kPasteDialogId = "##paste_confirm";
+
+// Length of the line break at s[i] (CRLF = 2, CR / LF = 1), 0 when there is none.
+static u32 newline_at(const char* s, u32 len, u32 i) {
+    if (s[i] == '\n') return 1;
+    if (s[i] == '\r') return i + 1 < len && s[i + 1] == '\n' ? 2 : 1;
+    return 0;
+}
+
+// Lines in the text, not counting one trailing line break; *trail = that break's length (0 when none).
+static u32 count_lines(const char* s, u32 len, u32* trail) {
+    *trail = 0;
+    if (len && s[len - 1] == '\n') *trail = len >= 2 && s[len - 2] == '\r' ? 2 : 1;
+    else if (len && s[len - 1] == '\r') *trail = 1;
+    const u32 body = len - *trail;
+    u32 lines = 1;
+    for (u32 i = 0; i < body;) {
+        const u32 nl = newline_at(s, body, i);
+        lines += nl != 0;
+        i += nl ? nl : 1;
     }
-    free(text);
+    return lines;
+}
+
+// The first kPreviewLines lines (each cut at kPreviewCols characters with "…"), C0 / DEL in caret notation (^[ for
+// ESC, ^I for TAB, ^? for DEL), C1 as U+FFFD. malloc'd; *lines = lines in it.
+static char* build_preview(const char* s, u32 len, u32* lines) {
+    const size_t cap = (size_t)kPreviewLines * (kPreviewCols * 4 + 8) + 8;
+    char* p = (char*)malloc(cap);
+    *lines = 0;
+    if (!p) return nullptr;
+    size_t n = 0;
+    auto put = [&](const char* b, u32 k) {
+        if (n + k < cap) {
+            memcpy(p + n, b, k);
+            n += k;
+        }
+    };
+    u32 line = 0, col = 0;
+    for (u32 i = 0; i < len;) {
+        if (const u32 nl = newline_at(s, len, i)) {
+            i += nl;
+            if (i < len && ++line == kPreviewLines) break;
+            if (i < len) put("\n", 1);
+            col = 0;
+            continue;
+        }
+        const u8 c = (u8)s[i];
+        u32 k = c < 0xC0 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+        if (k > len - i) k = len - i;
+        if (col < kPreviewCols) {
+            const char caret[2] = { '^', (char)(c == 0x7F ? '?' : c + 0x40) };
+            if (c < 0x20 || c == 0x7F) put(caret, 2);
+            else if (c == 0xC2 && k == 2 && (u8)s[i + 1] <= 0x9F) put("\xEF\xBF\xBD", 3);
+            else put(s + i, k);
+        } else if (col == kPreviewCols) {
+            put("\xE2\x80\xA6", 3);
+        }
+        ++col;
+        i += k;
+    }
+    p[n] = 0;
+    *lines = line < kPreviewLines ? line + 1 : kPreviewLines;
+    return p;
+}
+
+static void paste_dialog_free() {
+    free(s_paste.text);
+    free(s_paste.preview);
+    s_paste = PasteDialog{};
+}
+
+// Text → input_paste → pty. Only called with text <= kPasteMax.
+static void paste_send(Tab* tab, const char* text, u32 len) {
+    if (!can_input(tab) || !input_trusted(tab) || !len) return;
+    const u32 cap = len + 32;       // the filter never grows the text; bracketing adds 12 bytes
+    char* out = (char*)malloc(cap);
+    if (!out) return;
+    AcquireSRWLockShared(&tab->lock);
+    const u32 n = input_paste(&tab->term, text, len, out, cap);
+    ReleaseSRWLockShared(&tab->lock);
+    if (n && n < cap && !pty_write(tab->pty, out, n)) tabbar_notify("Not pasted: the shell isn't reading its input.");
+    free(out);
     after_input(&tab->view);
+}
+
+void term_view_paste(Tab* tab) {
+    if (!can_input(tab) || !input_trusted(tab)) return;
+    u32 len = 0;
+    bool too_large = false;
+    char* text = clipboard_get(&len, &too_large);
+    if (too_large) {
+        tabbar_notify("Not pasted: the clipboard text is larger than 1 MB.");
+        return;
+    }
+    if (!text) return;
+    u32 trail = 0;
+    const u32 lines = count_lines(text, len, &trail);
+    if (lines == 1 && trail && trail < len) len -= trail;      // one copied line: don't press Enter for the user
+    if (g_config.warn_paste && (lines > 1 || len > kPasteWarnBytes)) {
+        paste_dialog_free();
+        s_paste.open_request = true;
+        s_paste.tab_id = tab->id;
+        s_paste.text = text;
+        s_paste.len = len;
+        s_paste.lines = lines;
+        s_paste.preview = build_preview(text, len, &s_paste.preview_lines);
+        app_wake();
+        return;
+    }
+    paste_send(tab, text, len);
+    free(text);
+}
+
+static void format_size(u32 bytes, char* out, u32 cap) {
+    if (bytes < 1024) snprintf(out, cap, "%u bytes", bytes);
+    else if (bytes < MiB) snprintf(out, cap, "%.1f KB", bytes / 1024.0);
+    else snprintf(out, cap, "%.1f MB", bytes / (1024.0 * 1024.0));
+}
+
+// The confirmation, a modal in the style of the New tab dialog. Enter = Paste, Esc = Cancel.
+static void paste_dialog_draw() {
+    if (s_paste.open_request) {
+        s_paste.open_request = false;
+        ImGui::OpenPopup(kPasteDialogId);
+    }
+    if (!s_paste.text) return;
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.25f), ImGuiCond_Appearing,
+                            ImVec2(0.5f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(ui_px(20.0f), ui_px(16.0f)));
+    const bool shown = ImGui::BeginPopupModal(kPasteDialogId, nullptr,
+                                              ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoTitleBar);
+    ImGui::PopStyleVar();
+    if (!shown) {
+        paste_dialog_free();
+        return;
+    }
+    Tab* tab = tabs_find(s_paste.tab_id);
+    const f32 fs = ImGui::GetFontSize();
+    const f32 width = floorf(fs * 34.0f);
+    char title[64], size[32], info[96];
+    if (s_paste.lines > 1) snprintf(title, sizeof(title), "Paste %u lines?", s_paste.lines);
+    else snprintf(title, sizeof(title), "Paste large text?");
+    bool cancel = ui_dialog_header(title, width);
+    bool paste = false;
+
+    format_size(s_paste.len, size, sizeof(size));
+    snprintf(info, sizeof(info), "%u line%s \xC2\xB7 %s", s_paste.lines, s_paste.lines == 1 ? "" : "s", size);
+    ImGui::TextColored(g_pal.text_dim, "%s", info);
+    if (tab && tab->admin) {
+        ImGui::SameLine();
+        ImGui::TextColored(g_pal.error, "\xC2\xB7 Administrator tab");
+    }
+    if (s_paste.lines > 1) ImGui::TextColored(g_pal.text_dim, "The shell may run each line as soon as it arrives.");
+    ImGui::Dummy(ImVec2(0.0f, ui_px(4.0f)));
+
+    // Preview: monospace, scrollable, at most 12 lines tall.
+    ImGui::PushFont(g_fonts.mono, ui_font_size(13.0f));
+    const f32 lh = ImGui::GetTextLineHeight();
+    const u32 rows = s_paste.preview_lines < 12 ? (s_paste.preview_lines ? s_paste.preview_lines : 1) : 12;
+    const f32 pad = ui_px(8.0f);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, g_pal.field);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad, pad));
+    ImGui::BeginChild("##paste_preview", ImVec2(width, floorf(rows * lh + 2.0f * pad + ui_px(2.0f))),
+                      ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_HorizontalScrollbar);
+    if (s_paste.preview) ImGui::TextUnformatted(s_paste.preview);
+    ImGui::EndChild();
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+    ImGui::PopFont();
+    if (s_paste.lines > s_paste.preview_lines)
+        ImGui::TextColored(g_pal.text_dim, "\xE2\x80\xA6 and %u more lines", s_paste.lines - s_paste.preview_lines);
+
+    ImGui::Dummy(ImVec2(0.0f, ui_px(4.0f)));
+    ui_checkbox("Don't ask again", &s_paste.dont_ask);
+    theme_help("Paste multi-line and large text without asking. Settings \xE2\x80\xBA General turns it back on.");
+
+    // Footer: Cancel / Paste, right-aligned.
+    ImGui::Dummy(ImVec2(0.0f, ui_px(8.0f)));
+    const ImVec2 bsize(floorf(fs * 6.5f), 0.0f);
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + width - bsize.x * 2.0f - ImGui::GetStyle().ItemSpacing.x);
+    if (ImGui::Button("Cancel", bsize)) cancel = true;
+    ImGui::SameLine();
+    if (ui_button_primary("Paste", bsize)) paste = true;
+    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
+        if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)) paste = true;
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) cancel = true;
+    }
+    if (!tab || !can_input(tab)) cancel = true;     // the tab closed or its shell exited meanwhile
+    bool close = false;
+    if (paste && !cancel) {
+        if (s_paste.dont_ask && g_config.warn_paste) {
+            g_config.warn_paste = false;
+            app_config_changed();
+        }
+        paste_send(tab, s_paste.text, s_paste.len);
+        close = true;
+    } else if (cancel) {
+        close = true;
+    }
+    if (close) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+    if (close) paste_dialog_free();
 }
 
 void term_view_select_all(Tab* tab) {
@@ -251,7 +471,23 @@ void term_view_last_grid(u32* cols, u32* rows) {
 
 // One glyph centered in a `span`-wide cell box at (x, y) (top of the cell). Fallback glyphs wider than the box
 // are scaled down so they never spill into the neighbours; the grid never moves.
+static u32 s_glyph_loads_left;      // reset every frame (kGlyphLoadsPerFrame)
+
+// The glyph is in the baked font already (or known missing): IndexLookup holds 0xFFFF
+// (IM_FONTGLYPH_INDEX_UNUSED, imgui_draw.cpp) only for code points not tried yet.
+static bool glyph_cached(const ImFontBaked* b, u32 cp) {
+    return cp < (u32)b->IndexLookup.Size && b->IndexLookup.Data[cp] != 0xFFFF;
+}
+
 static void draw_glyph(ImDrawList* dl, const Metrics& m, f32 x, f32 y, f32 span, u32 cp, ImU32 col, bool italic) {
+    // Output cycling through thousands of new code points rasterizes a bounded number per frame (TERM-6).
+    if (!glyph_cached(m.baked, cp)) {
+        if (!s_glyph_loads_left) {
+            app_wake();
+            return;
+        }
+        --s_glyph_loads_left;
+    }
     const ImFontGlyph* g = m.baked->FindGlyph((ImWchar)cp);
     if (!g || !g->Visible) return;
     if (g->Colored) col |= ~IM_COL32_A_MASK;
@@ -392,6 +628,7 @@ static void selection_drag(Tab* tab, TermPos p) {
 }
 
 static void report_mouse(Tab* tab, u32 button, bool press, bool motion, i32 col, i32 row, u8 mods) {
+    if (!input_trusted(tab)) return;
     char buf[48];
     AcquireSRWLockShared(&tab->lock);
     const u32 n = input_mouse(&tab->term, button, press, motion, (u32)col, (u32)row, mods, buf, sizeof(buf));
@@ -400,6 +637,7 @@ static void report_mouse(Tab* tab, u32 button, bool press, bool motion, i32 col,
 }
 
 static void send_key_n(Tab* tab, u32 vk, u32 times) {
+    if (!input_trusted(tab)) return;
     char buf[16];
     AcquireSRWLockShared(&tab->lock);
     const u32 n = input_key(&tab->term, vk, 0, buf, sizeof(buf));
@@ -708,6 +946,8 @@ static void compute_metrics(Metrics* m) {
 
 void term_view_draw(Tab* tab, bool focused) {
     if (!tab) return;
+    paste_dialog_draw();
+    s_glyph_loads_left = kGlyphLoadsPerFrame;
     TermView* v = &tab->view;
     const f64 now = timer_now();
 

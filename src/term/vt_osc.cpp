@@ -1,5 +1,9 @@
 // OSC dispatch: window title (0 / 2), current directory (7 file:// URL, ConEmu 9;9). Everything else is ignored
 // (8 hyperlinks, 52 clipboard, 4 / 10 / 11 / 104 colors, other ConEmu 9;x).
+//
+// The reported directory is untrusted (any `cat`ed file can carry one) and the GUI starts shells in it, so only local
+// absolute paths are kept: "X:\..." or a POSIX "/..." (WSL). UNC / device / WebDAV forms (\\, //, /\, \\?\, \\.\,
+// \??\), rooted "\x", drive-relative "X:x" and control characters are rejected (security review TERM-1).
 #include "term/term_internal.h"
 #include "core/str.h"
 #include <string.h>
@@ -13,9 +17,13 @@ int hex_digit(char c) {
     return -1;
 }
 
+// C0, DEL, and C1 as UTF-8 (C2 80..C2 9F).
 bool has_control(const char* s) {
-    for (; *s; ++s)
-        if ((u8)*s < 0x20 || *s == 0x7F) return true;
+    for (; *s; ++s) {
+        const u8 c = (u8)*s;
+        if (c < 0x20 || c == 0x7F) return true;
+        if (c == 0xC2 && (u8)s[1] >= 0x80 && (u8)s[1] <= 0x9F) return true;
+    }
     return false;
 }
 
@@ -23,17 +31,53 @@ bool is_drive(const char* s) {
     return ((s[0] >= 'A' && s[0] <= 'Z') || (s[0] >= 'a' && s[0] <= 'z')) && s[1] == ':';
 }
 
+bool is_sep(char c) { return c == '\\' || c == '/'; }
+
+char lower(char c) { return c >= 'A' && c <= 'Z' ? (char)(c - 'A' + 'a') : c; }
+
+bool equal_nocase(const char* a, const char* b, size_t n) {
+    for (size_t i = 0; i < n; ++i)
+        if (lower(a[i]) != lower(b[i])) return false;
+    return b[n] == 0;
+}
+
+// "X:\" + anything (local drive, absolute), or "/" + not a second separator (POSIX, no backslashes).
+bool cwd_acceptable(const char* p) {
+    if (!p[0] || has_control(p)) return false;
+    if (is_drive(p)) return p[2] == '\\';
+    if (p[0] == '/') return !is_sep(p[1]) && !strchr(p, '\\');
+    return false;
+}
+
 void set_cwd(Term* t, const char* path) {
-    if (!path[0] || has_control(path)) return;
+    if (!cwd_acceptable(path)) return;
     str_copy(t->cwd, TERM_CWD_MAX, path);
     t->cwd_changed = true;
 }
 
-// file://host/C:/dir%20x  or  file:///C:/dir  →  C:\dir x. Non-drive paths (WSL, msys) are kept as they are.
+// "X:" / "X:/a/b/" → "X:\" / "X:\a\b" (in place; `p` is a drive path).
+void normalize_drive_path(char* p) {
+    for (char* q = p; *q; ++q)
+        if (*q == '/') *q = '\\';
+    size_t len = strlen(p);
+    while (len > 3 && p[len - 1] == '\\') p[--len] = 0;     // keep "C:\"
+    if (len == 2) {
+        p[2] = '\\';
+        p[3] = 0;
+    }
+}
+
+// The URL host of OSC 7 must be this machine: empty, "localhost" or Term.host (case-insensitive).
+bool host_is_local(const Term* t, const char* host, size_t n) {
+    if (n == 0 || equal_nocase(host, "localhost", n)) return true;
+    return t->host[0] && equal_nocase(host, t->host, n);
+}
+
+// file://host/C:/dir%20x  or  file:///C:/dir  →  C:\dir x. POSIX paths (WSL, msys) are kept as they are.
 void osc7(Term* t, const char* url) {
     if (strncmp(url, "file://", 7) != 0) return;
     const char* path = strchr(url + 7, '/');
-    if (!path) return;
+    if (!path || !host_is_local(t, url + 7, (size_t)(path - (url + 7)))) return;
     char buf[TERM_CWD_MAX];
     u32 n = 0;
     for (const char* s = path; *s && n + 1 < sizeof(buf); ++s) {
@@ -48,16 +92,9 @@ void osc7(Term* t, const char* url) {
     buf[n] = 0;
     if (strlen(buf) != n) return;       // %00
     char* p = buf;
-    if (p[0] == '/' && is_drive(p + 1)) {
+    if (p[0] == '/' && is_drive(p + 1) && (p[3] == 0 || is_sep(p[3]))) {
         ++p;
-        for (char* q = p; *q; ++q)
-            if (*q == '/') *q = '\\';
-        size_t len = strlen(p);
-        while (len > 3 && p[len - 1] == '\\') p[--len] = 0;     // keep "C:\"
-        if (len == 2) {
-            p[2] = '\\';
-            p[3] = 0;
-        }
+        normalize_drive_path(p);
     }
     set_cwd(t, p);
 }
@@ -72,6 +109,7 @@ void osc9_9(Term* t, const char* s) {
         p[len - 1] = 0;
         ++p;
     }
+    if (is_drive(p) && (p[2] == 0 || is_sep(p[2]))) normalize_drive_path(p);
     set_cwd(t, p);
 }
 

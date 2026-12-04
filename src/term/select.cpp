@@ -30,8 +30,9 @@ void out_bytes(TextOut* o, const char* s, u32 n) {
     o->len += n;
 }
 
+// Concealed (SGR 8) cells count as blanks: they aren't drawn, so they aren't copied either (TERM-3).
 bool is_blank(const Cell& c) {
-    return c.ch == 0 || c.ch == ' ';
+    return c.ch == 0 || c.ch == ' ' || (c.attr & ATTR_HIDDEN);
 }
 
 bool is_word_char(u32 cp, const char* extra) {
@@ -73,6 +74,10 @@ u32 term_text(const Term* t, TermPos a, TermPos b, bool block, char* out, u32 ca
         for (u32 x = lo; x < end; ++x) {
             const u32 ch = line[x].ch;
             if (ch == CELL_WIDE_TAIL) continue;
+            if (line[x].attr & ATTR_HIDDEN) {
+                out_bytes(&o, "  ", (line[x].attr & ATTR_WIDE) && x + 1 < end ? 2 : 1);
+                continue;
+            }
             char enc[4] = { ' ' };
             const u32 n = ch ? utf8_encode(ch, enc) : 1;
             out_bytes(&o, enc, n);

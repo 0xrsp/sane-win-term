@@ -90,9 +90,12 @@ void scr_print(Term* t, u32 cp) {
     }
 }
 
+// One line segment at a time; in insert mode (IRM) the segment is inserted with a single shift, which leaves the line
+// exactly as character-by-character insertion would (linear instead of O(n × cols)).
 void scr_print_ascii(Term* t, const u8* s, u32 n) {
     TermCursor* c = &t->cursor;
     const u32 cols = t->cols;
+    const bool insert = (t->modes & MODE_INSERT) != 0;
     Cell v;
     v.ch = 0;
     v.attr = c->pen.attr & ~(u32)ATTR_WIDE;
@@ -104,6 +107,7 @@ void scr_print_ascii(Term* t, const u8* s, u32 n) {
         Cell* row = term_row(t, c->y);
         const u32 x = c->x;
         const u32 k = n < cols - x ? n : cols - x;
+        if (insert) scr_insert_chars(t, k);
         break_wide(row, cols, x, x + k);
         Cell* d = row + x;
         for (u32 i = 0; i < k; ++i) {
@@ -118,6 +122,75 @@ void scr_print_ascii(Term* t, const u8* s, u32 n) {
         } else {
             c->x = x + k;
         }
+    }
+}
+
+// REP: `count` copies of `cp`, with the same result as `count` scr_print calls but linear work: whole line segments
+// at once (one shift per segment in insert mode), and the scrolls a run needs at the bottom of the scroll region
+// done in one step. Lines that would scroll out of a region without scrollback are never drawn (TERM-4).
+void scr_repeat(Term* t, u32 cp, u32 count) {
+    TermCursor* c = &t->cursor;
+    if (c->charset_g0 == 1 && cp >= 0x5F && cp <= 0x7E) cp = dec_graphics[cp - 0x5F];
+    u32 w = char_width(cp);
+    if (w == 0) return;
+    if (w == 2 && t->cols < 2) {
+        cp = 0xFFFD;
+        w = 1;
+    }
+    t->vt.last_printed = cp;
+    const u32 cols = t->cols, per_line = cols / w;
+    const bool autowrap = (t->modes & MODE_AUTOWRAP) != 0, insert = (t->modes & MODE_INSERT) != 0;
+    Cell v;
+    v.ch = cp;
+    v.attr = (c->pen.attr & ~(u32)ATTR_WIDE) | (w == 2 ? ATTR_WIDE : 0);
+    v.fg = c->pen.fg;
+    v.bg = c->pen.bg;
+    Cell tail = v;
+    tail.ch = CELL_WIDE_TAIL;
+    tail.attr &= ~(u32)ATTR_WIDE;
+    while (count) {
+        const bool wide_wrap = w == 2 && c->x + 1 >= cols;
+        if (c->pending_wrap || (wide_wrap && autowrap)) {
+            if (c->y == t->scroll_bottom) {
+                // Every remaining line starts with a scroll: do them together, into blank rows.
+                const u32 top = t->scroll_top, bottom = t->scroll_bottom, h = bottom - top + 1;
+                const bool to_scrollback = !(t->modes & MODE_ALT_SCREEN) && top == 0 && bottom == t->rows - 1;
+                const u32 lines = (count + per_line - 1) / per_line;
+                const u32 n = lines < h ? lines : h;
+                if (lines > h && !to_scrollback) count -= (lines - h) * per_line;
+                *term_row_flags(t, c->y) |= LINE_WRAPPED;
+                scr_scroll_up(t, top, bottom, n, true);
+                c->y = bottom + 1 - n;
+                c->x = 0;
+                c->pending_wrap = false;
+            } else {
+                wrap_now(t);
+            }
+        } else if (wide_wrap) {
+            c->x = cols - 2;
+        }
+        Cell* row = term_row(t, c->y);
+        const u32 fit = (cols - c->x) / w;
+        const u32 k = count < fit ? count : fit;
+        const u32 span = k * w;
+        if (insert) scr_insert_chars(t, span);
+        break_wide(row, cols, c->x, c->x + span);
+        Cell* d = row + c->x;
+        if (w == 1) {
+            fill_cells(d, k, v);
+        } else {
+            for (u32 i = 0; i < k; ++i) {
+                d[2 * i] = v;
+                d[2 * i + 1] = tail;
+            }
+        }
+        c->x += span;
+        count -= k;
+        if (c->x >= cols) {
+            c->x = cols - 1;
+            c->pending_wrap = autowrap;
+        }
+        if (!autowrap && count > 1) count = 1;      // the rest overwrite the last cell(s) of this full line again
     }
 }
 
