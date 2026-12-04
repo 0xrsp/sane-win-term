@@ -1,5 +1,6 @@
 // Term lifetime, resize (no reflow), clear / reset, line access for drawing and selection, reply queue.
 #include "term/term_internal.h"
+#include "core/str.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -56,6 +57,7 @@ bool term_init(Term* t, u32 cols, u32 rows, u32 scrollback) {
         term_free(t);
         return false;
     }
+    if (const char* host = getenv("COMPUTERNAME")) str_copy(t->host, TERM_HOST_MAX, host);
     reset_state(t);
     return true;
 }

@@ -101,6 +101,7 @@ struct VtParser {
 
 constexpr u32 TERM_TITLE_MAX = 256;
 constexpr u32 TERM_CWD_MAX = 1024;
+constexpr u32 TERM_HOST_MAX = 64;
 
 struct Term {
     u32 cols, rows;
@@ -128,7 +129,11 @@ struct Term {
     u8* tabstops;                       // cols bytes, 1 = tab stop
 
     char title[TERM_TITLE_MAX];         // OSC 0 / 2 (UTF-8); empty = none
-    char cwd[TERM_CWD_MAX];             // OSC 7 / 9;9 (UTF-8 Windows path when possible); empty = unknown
+    // OSC 7 / 9;9 (UTF-8): a local "X:\..." path, or a POSIX "/..." path (WSL; never "//"); empty = unknown.
+    // Untrusted: any output can set it. UNC / device / relative forms are never stored (vt_osc.cpp).
+    char cwd[TERM_CWD_MAX];
+    char host[TERM_HOST_MAX];           // this machine's name (term_init: %COMPUTERNAME%): OSC 7 URLs must name it,
+                                        // "localhost" or no host; empty = only the last two
     bool title_changed;                 // set by the parser; the UI clears it
     bool cwd_changed;
     bool bell;                          // BEL received; the UI clears it

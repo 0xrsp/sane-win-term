@@ -25,7 +25,7 @@ void build_transcript(Vec<u8>* out) {
     add("\xF0\x9F\x98\x80 emoji \xE2\x94\x8C\xE2\x94\x80\xE2\x94\x90 box \xE4\xB8\xAD\xE6\x96\x87 wide\r\n");
     add("\x1b[?1049h\x1b[1;24r\x1b[H\x1b[2J~\r\n~\r\n~\x1b[24;1H\"file.txt\" 3L, 42B\x1b[2;1H\x1b[1mhello\x1b[m\x1b[r\x1b[?1049l");
     add("\x1b[5;1H\x1b[K\x1b[7;10H\x1b[1J\x1b[10;1H\x1b[2@\x1b[3P\x1b[2L\x1b[1M");
-    add("\x1b]7;file://host/C:/Program%20Files/\x07\x1b]2;title \xC3\xA9t\xC3\xA9\x1b\\");
+    add("\x1b]7;file://localhost/C:/Program%20Files/\x07\x1b]2;title \xC3\xA9t\xC3\xA9\x1b\\");
     add("\x1b[25;1HC:\\Users\\x>\x1b[?25l\x1b[25;12H\x1b[?25h");
     for (u32 i = 0; i < 40; ++i) add("\x1b[32mok\x1b[m \xE2\x9C\x94 \xE4\xB8\xAD\xE6\x96\x87\xE4\xB8\xAD\xE6\x96\x87\xE4\xB8\xAD\xE6\x96\x87\xE4\xB8\xAD\xE6\x96\x87 line wrapping over the edge of the screen 0123456789\r\n");
     add("\xE2\x82");    // truncated at the very end: stays pending
@@ -268,13 +268,14 @@ TEST(test_term_osc, "term: OSC title, cwd (7, 9;9), ignored and oversized string
     feed(&t, "\x1b]1;icon\x07\x1b]8;;http://example.com\x07link\x1b]8;;\x07\x1b]52;c;aGk=\x07\x1b]4;1;rgb:ff/00/00\x07");
     CHECK(!strcmp(t.title, "world"));
     CHECK_ROW(&t, 0, "xlink");
-    feed(&t, "\x1b]7;file://host/C:/Users/x%20y\x07");
+    str_copy(t.host, TERM_HOST_MAX, "mypc");
+    feed(&t, "\x1b]7;file://MyPC/C:/Users/x%20y\x07");
     CHECK(!strcmp(t.cwd, "C:\\Users\\x y") && t.cwd_changed);
     feed(&t, "\x1b]7;file:///D:/\x07");
     CHECK(!strcmp(t.cwd, "D:\\"));
     feed(&t, "\x1b]7;file:///e:\x07");
     CHECK(!strcmp(t.cwd, "e:\\"));
-    feed(&t, "\x1b]7;file://wsl/home/me/src\x1b\\");
+    feed(&t, "\x1b]7;file://localhost/home/me/src\x1b\\");
     CHECK(!strcmp(t.cwd, "/home/me/src"));
     feed(&t, "\x1b]7;file://host/C:/bad%0Apath\x07\x1b]7;http://x/y\x07");
     CHECK(!strcmp(t.cwd, "/home/me/src"));
@@ -299,6 +300,66 @@ TEST(test_term_osc, "term: OSC title, cwd (7, 9;9), ignored and oversized string
     // DCS / APC / PM / SOS strings are skipped entirely.
     feed(&t, "\x1b[2J\x1b[H\x1bP1$r0m\x1b\\\x1b_apc\x07still\x1b\\\x1b^pm\x1b\\\x1bXsos\x1b\\ok");
     CHECK_ROW(&t, 0, "ok");
+    term_free(&t);
+}
+
+TEST(test_term_osc_cwd_untrusted, "term: OSC cwd keeps only local absolute paths (no UNC / device / foreign host)") {
+    Term t;
+    CHECK(term_init(&t, 20, 3, 0));
+    str_copy(t.host, TERM_HOST_MAX, "mypc");
+    const char* rejected[] = {
+        "\x1b]9;9;\"\\\\attacker.example\\share\"\x07",     // UNC
+        "\x1b]9;9;\\\\attacker@80\\dav\x07",                // WebDAV
+        "\x1b]9;9;\\\\attacker@SSL@443\\dav\x07",
+        "\x1b]9;9;//attacker/share\x07",
+        "\x1b]9;9;/\\attacker\\share\x07",
+        "\x1b]9;9;\\/attacker/share\x07",
+        "\x1b]9;9;\\\\?\\C:\\x\x07",                        // device / NT paths
+        "\x1b]9;9;\\\\.\\pipe\\x\x07",
+        "\x1b]9;9;\\??\\C:\\x\x07",
+        "\x1b]9;9;\\Windows\x07",                           // rooted
+        "\x1b]9;9;C:foo\x07",                               // drive-relative
+        "\x1b]9;9;relative\\dir\x07",
+        "\x1b]9;9;\"\"\x07",
+        "\x1b]9;9;/home/x\\y\x07",                          // backslash in a POSIX path
+        ("\x1b]9;9;C:\\a\xC2\x9B" "b\x07"),                 // C1
+        "\x1b]7;file://attacker.example/C:/x\x07",          // foreign host
+        "\x1b]7;file://mypc.attacker.example/C:/x\x07",
+        "\x1b]7;file://localhost.attacker/home/x\x07",
+        "\x1b]7;file://mypc//attacker/share\x07",           // UNC path behind a local host
+        "\x1b]7;file:////attacker/share\x07",
+        "\x1b]7;file:///%5C%5Cattacker%5Cshare\x07",
+        "\x1b]7;file:///%2F%2Fattacker/share\x07",
+        "\x1b]7;file:///C:x\\y\x07",
+        "\x1b]7;file://\x07",
+    };
+    for (u32 i = 0; i < ARRAY_COUNT(rejected); ++i) {
+        feed(&t, "\x1b]9;9;C:\\good\x07");
+        t.cwd_changed = false;
+        feed(&t, rejected[i]);
+        CHECKF(!strcmp(t.cwd, "C:\\good") && !t.cwd_changed, "case %u: cwd became \"%s\"", i, t.cwd);
+    }
+    struct Ok {
+        const char* in;
+        const char* cwd;
+    };
+    const Ok accepted[] = {
+        { "\x1b]7;file://localhost/C:/x\x07", "C:\\x" },
+        { "\x1b]7;file://LOCALHOST/home/x\x07", "/home/x" },
+        { "\x1b]7;file://MYPC/mnt/c/Users\x07", "/mnt/c/Users" },
+        { "\x1b]7;file:///\x07", "/" },
+        { "\x1b]9;9;C:/Users/x/\x07", "C:\\Users\\x" },
+        { "\x1b]9;9;\"D:\"\x07", "D:\\" },
+        { "\x1b]9;9;/usr/src\x07", "/usr/src" },
+    };
+    for (u32 i = 0; i < ARRAY_COUNT(accepted); ++i) {
+        feed(&t, accepted[i].in);
+        CHECKF(!strcmp(t.cwd, accepted[i].cwd), "ok case %u: cwd \"%s\", want \"%s\"", i, t.cwd, accepted[i].cwd);
+    }
+    // Without a known host name only no host / localhost pass.
+    t.host[0] = 0;
+    feed(&t, "\x1b]9;9;C:\\good\x07\x1b]7;file://mypc/C:/y\x07");
+    CHECK(!strcmp(t.cwd, "C:\\good"));
     term_free(&t);
 }
 
