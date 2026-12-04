@@ -6,6 +6,7 @@
 #include "app/tabs.h"
 #include "app/theme.h"
 #include "app/ui_draw.h"
+#include "core/pathcheck.h"
 #include "core/str.h"
 #include "pty/pty.h"
 #include "imgui.h"
@@ -24,11 +25,9 @@ static const char* short_path(const char* path, char* buf, u32 cap) {
     return buf;
 }
 
-// Network paths aren't probed (an offline server would stall the UI); everything else must be a folder.
-static bool dir_exists(const char* expanded) {
-    if (expanded[0] == '\\' && expanded[1] == '\\') return true;
-    return path_is_dir(expanded);
-}
+// Network paths (UNC, "//", "\\?\", mapped network drives) aren't probed: an offline or hostile server would stall
+// the UI (and get our credentials). Everything else must be a folder.
+static bool dir_exists(const char* expanded) { return path_dir_ok_nonblocking(expanded); }
 
 // ---- menu ----------------------------------------------------------------------------------------------
 
@@ -98,7 +97,7 @@ static void shell_row(const Profile* p, bool show_admin) {
     const ImVec2 ps = ui_pill_size("Admin", roundf(ImGui::GetFontSize() * 0.86f));
     ImGui::SetCursorScreenPos(ImVec2(r1.x - ui_px(8.0f) - ps.x, roundf((r0.y + r1.y - ps.y) * 0.5f)));
     if (ui_pill_button("Admin", g_pal.error)) {
-        tabs_open(p, true, menu_dir());
+        if (tabs_admin_action_allowed()) tabs_open(p, true, menu_dir());
         ImGui::CloseCurrentPopup();
     }
     char tip[CFG_NAME_MAX + 48];
@@ -278,7 +277,8 @@ void newtab_dialog_draw() {
         if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) cancel = true;
     }
     if (open && can_open) {
-        tabs_open(&g_profiles.items[s_dlg.profile], elevated || s_dlg.admin, s_dlg.dir);
+        const bool admin = elevated || s_dlg.admin;
+        if (!admin || tabs_admin_action_allowed()) tabs_open(&g_profiles.items[s_dlg.profile], admin, s_dlg.dir);
         ImGui::CloseCurrentPopup();
     } else if (cancel) {
         ImGui::CloseCurrentPopup();

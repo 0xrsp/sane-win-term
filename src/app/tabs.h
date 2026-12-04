@@ -37,6 +37,12 @@ struct Tab {
     // Added by agent D (UI thread only):
     u32 shown_state;                    // last state tabs_poll acted on (exit / failure message written once)
     std::atomic<bool> had_output;       // the child has written something (set by the reader thread)
+
+    // The shell's title / cwd (OSC), copied by the reader thread when the Term reports a change. meta_lock is only
+    // ever held for that copy, so reading titles never waits for a busy tab's `lock` (security review TERM-4).
+    SRWLOCK meta_lock;
+    char shell_title[TERM_TITLE_MAX];   // text_clean'ed (no controls / bidi)
+    char shell_cwd[TERM_CWD_MAX];       // as reported: untrusted, tab_current_dir validates it
 };
 
 u32 tabs_count();
@@ -44,19 +50,34 @@ Tab* tabs_at(u32 index);                // in tab bar order
 Tab* tabs_active();                     // null when there are no tabs
 void tabs_activate(Tab* t);
 
-// Opens a tab (activated) running `p` (admin or not) in `dir` (UTF-8; empty = config default dir). On a synchronous
-// spawn failure the tab still opens in TAB_FAILED state showing the error. Returns null only when TAB_MAX is reached.
+// Opens a tab (activated) running `p` (admin or not) in `dir` (UTF-8, %VARS% expanded; empty = config default dir).
+// On a synchronous spawn failure the tab still opens in TAB_FAILED state showing the error. Returns null only when
+// TAB_MAX is reached. Not gated: UI actions that open admin tabs check tabs_admin_action_allowed first.
 Tab* tabs_open(const Profile* p, bool admin, const char* dir);
 // Opens the configured default (default profile, default admin, default dir).
 Tab* tabs_open_default();
 void tabs_close(Tab* t);
-void tabs_restart(Tab* t);              // same profile / admin / dir, fresh Term
-Tab* tabs_duplicate(Tab* t);            // same profile / admin, in the tab's current directory
+// Same profile / admin / dir, fresh Term. Admin tabs: refused unless tabs_admin_action_allowed().
+void tabs_restart(Tab* t);
+// Same profile / admin, in tab_current_dir (taken literally, no %VAR% expansion). Admin tabs: refused unless
+// tabs_admin_action_allowed().
+Tab* tabs_duplicate(Tab* t);
 void tabs_move(Tab* t, i32 new_index);  // tab bar reorder
 
-// Current directory of the tab's shell: OSC 7 / 9;9 report, else pty_query_cwd, else its start dir. UTF-8.
+// UI actions that start or act on elevated tabs need real keyboard / mouse input (app_last_input_trusted; security
+// review GUI-1 / BRK-1): true when allowed, else shows a toast and returns false.
+bool tabs_admin_action_allowed();
+
+// Current directory of the tab's shell (UTF-8), never a network path:
+// - elevated tabs (admin, or sane-term elevated): the process directory (PEB, local tabs), else the start dir —
+//   never the shell's OSC report, which any output can set (CFG-2);
+// - PowerShell / WSL: the OSC 7 / 9;9 report (a local-drive folder; for WSL also a Linux path), else the process
+//   directory, else the start dir;
+// - other shells: the process directory, else the OSC report, else the start dir.
 void tab_current_dir(Tab* t, char* out, u32 cap);
-// Title shown on the tab: custom title, else the shell's title (OSC), else the profile name.
+// Title shown on the tab and in the window title: custom title, else the shell's title (OSC), else the profile name.
+// Without controls / bidi / format characters; a non-elevated tab's leading "Administrator:" is dropped. Doesn't
+// take the tab's Term lock.
 void tab_title(Tab* t, char* out, u32 cap);
 
 // UI thread, once per frame before drawing: handles exited tabs (close-on-exit policy), title changes.

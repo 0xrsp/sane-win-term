@@ -16,6 +16,7 @@
 #include "app/titlebar.h"
 #include "app/ui_draw.h"
 #include "core/str.h"
+#include "core/textclean.h"
 #include "core/timer.h"
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -212,7 +213,8 @@ static void context_menu() {
         else tab_title(t, s_bar.rename, sizeof(s_bar.rename));
         s_bar.open_rename = true;       // at the context menu's position
     }
-    if (ui_item("Bookmark current directory")) bookmark_dir(t);
+    // Duplicate / Restart check admin tabs themselves (tabs_duplicate / tabs_restart).
+    if (ui_item("Bookmark current directory") && (!t->admin || tabs_admin_action_allowed())) bookmark_dir(t);
     ui_separator();
     if (ui_item("Close", false, hotkey_name(ACMD_CLOSE_TAB, keys, sizeof(keys)))) tabs_close(t);
     ImGui::EndPopup();
@@ -246,7 +248,8 @@ static void rename_popup() {
     if (ImGui::Button("Cancel", ImVec2(bw, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) ImGui::CloseCurrentPopup();
     ImGui::SameLine();
     if (ui_button_primary("Rename", ImVec2(bw, 0.0f)) || enter) {
-        str_copy(t->custom_title, sizeof(t->custom_title), s_bar.rename);
+        // An admin tab's name is what the user goes by when typing into it: only real input renames it.
+        if (!t->admin || tabs_admin_action_allowed()) text_clean(t->custom_title, sizeof(t->custom_title), s_bar.rename);
         ImGui::CloseCurrentPopup();
     }
     ImGui::EndPopup();
