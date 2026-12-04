@@ -3,9 +3,13 @@
 // Locking: the pty reader thread feeds the Term under tab->lock; the UI thread takes it for everything that touches
 // the Term or reads tab->pty from a callback's point of view. pty_close is NEVER called with the lock held (the reader
 // may be waiting for it inside on_output → deadlock). Close order: pty_close, term_free, free.
+// tab->meta_lock guards the title / cwd snapshot; it is taken inside tab->lock (reader) or alone (UI), never the
+// other way round.
 #include "app/tabs.h"
 #include "app/app.h"
+#include "core/pathcheck.h"
 #include "core/str.h"
+#include "core/textclean.h"
 #include <new>
 #include <stdio.h>
 #include <stdlib.h>
@@ -63,10 +67,26 @@ static void flush_replies(Tab* t) {
     }
 }
 
+// Copies a changed title / cwd into the tab's snapshot (caller holds t->lock exclusively). Titles are cleaned here,
+// once, instead of every frame.
+static void sync_meta(Tab* t) {
+    Term* term = &t->term;
+    if (!term->title_changed && !term->cwd_changed) return;
+    char title[TERM_TITLE_MAX];
+    if (term->title_changed) text_clean(title, sizeof(title), term->title);
+    AcquireSRWLockExclusive(&t->meta_lock);
+    if (term->title_changed) str_copy(t->shell_title, sizeof(t->shell_title), title);
+    if (term->cwd_changed) str_copy(t->shell_cwd, sizeof(t->shell_cwd), term->cwd);
+    ReleaseSRWLockExclusive(&t->meta_lock);
+    term->title_changed = false;
+    term->cwd_changed = false;
+}
+
 static void on_output(void* user, const u8* data, u32 len) {
     Tab* t = (Tab*)user;
     AcquireSRWLockExclusive(&t->lock);
     term_feed(&t->term, data, len);
+    sync_meta(t);
     ReleaseSRWLockExclusive(&t->lock);
     t->had_output.store(true);
     flush_replies(t);
@@ -89,6 +109,16 @@ static void fail(Tab* t, const char* error) {
     t->state.store(TAB_FAILED);
 }
 
+// The child's working directory: the start dir, unless it's a Linux path (WSL gets it through --cd) or a local folder
+// that doesn't exist (null: the child inherits ours). Network paths aren't probed on the UI thread (CFG-9): they're
+// passed on and a bad one fails the spawn with its error.
+static const char* spawn_cwd(const Tab* t, const Profile* p) {
+    const char* d = t->start_dir;
+    if (!d[0]) return nullptr;
+    if (p->kind == PROF_WSL && d[0] == '/' && !path_is_network_form(d)) return nullptr;
+    return path_dir_ok_nonblocking(d) ? d : nullptr;
+}
+
 // Fresh Term at the current grid size + the child process. On failure the tab is TAB_FAILED.
 static void tab_start(Tab* t) {
     t->state.store(TAB_STARTING);
@@ -96,6 +126,10 @@ static void tab_start(Tab* t) {
     t->shown_state = TAB_STARTING;
     t->exit_code = 0;
     t->error[0] = 0;
+    AcquireSRWLockExclusive(&t->meta_lock);     // no reader runs now (first start, or after tab_stop)
+    t->shell_title[0] = 0;
+    t->shell_cwd[0] = 0;
+    ReleaseSRWLockExclusive(&t->meta_lock);
     term_view_init(&t->view);
     u32 cols = 0, rows = 0;
     term_view_last_grid(&cols, &rows);
@@ -117,7 +151,7 @@ static void tab_start(Tab* t) {
     }
     PtySpawn spec = {};
     spec.cmdline = cmd;
-    spec.cwd = path_is_dir(t->start_dir) ? t->start_dir : nullptr;    // e.g. a WSL path: the shell gets it via --cd
+    spec.cwd = spawn_cwd(t, p);
     spec.env = p->env;
     spec.cols = t->term.cols;
     spec.rows = t->term.rows;
@@ -146,7 +180,8 @@ static void tab_stop(Tab* t) {
     memset(&t->term, 0, sizeof(t->term));
 }
 
-Tab* tabs_open(const Profile* p, bool admin, const char* dir) {
+// `start_dir` is used as given (already resolved: no %VAR% expansion).
+static Tab* tab_create(const Profile* p, bool admin, const char* start_dir) {
     if (!p || s_tabs.count >= TAB_MAX) return nullptr;
     Tab* t = (Tab*)malloc(sizeof(Tab));
     if (!t) return nullptr;
@@ -155,13 +190,26 @@ Tab* tabs_open(const Profile* p, bool admin, const char* dir) {
     str_copy(t->profile_id, sizeof(t->profile_id), p->id);
     str_copy(t->profile_name, sizeof(t->profile_name), p->name);
     t->admin = admin;
-    config_resolve_dir(dir && *dir ? dir : g_config.default_dir, t->start_dir, sizeof(t->start_dir));
+    str_copy(t->start_dir, sizeof(t->start_dir), start_dir);
     InitializeSRWLock(&t->lock);
+    InitializeSRWLock(&t->meta_lock);
     s_tabs.order[s_tabs.count++] = t;
     s_tabs.active = t;
     tab_start(t);
     app_wake();
     return t;
+}
+
+Tab* tabs_open(const Profile* p, bool admin, const char* dir) {
+    char resolved[CFG_PATH_MAX];
+    config_resolve_dir(dir && *dir ? dir : g_config.default_dir, resolved, sizeof(resolved));
+    return tab_create(p, admin, resolved);
+}
+
+bool tabs_admin_action_allowed() {
+    if (app_last_input_trusted()) return true;
+    tabbar_notify("Ignored an admin action that didn't come from your keyboard/mouse");
+    return false;
 }
 
 Tab* tabs_open_default() {
@@ -187,6 +235,7 @@ void tabs_close(Tab* t) {
 
 void tabs_restart(Tab* t) {
     if (tabs_index_of(t) < 0) return;
+    if (t->admin && !tabs_admin_action_allowed()) return;
     tab_stop(t);
     tab_start(t);
     app_wake();
@@ -194,11 +243,12 @@ void tabs_restart(Tab* t) {
 
 Tab* tabs_duplicate(Tab* t) {
     if (tabs_index_of(t) < 0) return nullptr;
+    if (t->admin && !tabs_admin_action_allowed()) return nullptr;
     const Profile* p = profiles_find(&g_profiles, t->profile_id);
     if (!p) return nullptr;
     char dir[CFG_PATH_MAX];
     tab_current_dir(t, dir, sizeof(dir));
-    Tab* d = tabs_open(p, t->admin, dir);
+    Tab* d = tab_create(p, t->admin, dir);      // literally: a reported path is never %VAR%-expanded (CFG-10)
     if (d) {
         // Right after its source instead of at the end.
         tabs_move(d, tabs_index_of(t) + 1);
@@ -219,53 +269,68 @@ void tabs_move(Tab* t, i32 new_index) {
     s_tabs.order[new_index] = t;
 }
 
+// The child runs elevated: an admin tab, or any tab when sane-term itself is elevated.
+static bool tab_elevated(const Tab* t) { return t->admin || pty_process_elevated(); }
+
+// The shell's OSC 7 / 9;9 report — untrusted, any output can set it (CFG-1 / TERM-1): only a folder on a local drive
+// (probed only then), or for WSL a Linux path (never probed: wsl --cd takes it). Normalized into out.
+static bool reported_dir(Tab* t, const Profile* p, char* out, u32 cap) {
+    char cwd[TERM_CWD_MAX];
+    AcquireSRWLockShared(&t->meta_lock);
+    str_copy(cwd, sizeof(cwd), t->shell_cwd);
+    ReleaseSRWLockShared(&t->meta_lock);
+    if (!cwd[0]) return false;
+    if (p && p->kind == PROF_WSL && path_check_posix(cwd, out, cap)) return true;
+    if (path_check_local(cwd, out, cap) && path_drive_is_local(out) && path_is_dir(out)) return true;
+    out[0] = 0;
+    return false;
+}
+
+// The child's own current directory (PEB; local tabs only). Output can't change it; it isn't probed.
+static bool process_dir(Tab* t, char* out, u32 cap) {
+    char raw[CFG_PATH_MAX];
+    if (!t->pty || !pty_query_cwd(t->pty, raw, sizeof(raw)) || !raw[0]) return false;
+    return path_check_local(raw, out, cap);
+}
+
 void tab_current_dir(Tab* t, char* out, u32 cap) {
     if (!cap) return;
     out[0] = 0;
-    char cwd[TERM_CWD_MAX] = {};
-    AcquireSRWLockShared(&t->lock);
-    if (t->term.cols) str_copy(cwd, sizeof(cwd), t->term.cwd);
-    ReleaseSRWLockShared(&t->lock);
-    // A reported cwd must be a real folder, except Linux paths of WSL tabs (wsl --cd takes those).
     const Profile* p = profiles_find(&g_profiles, t->profile_id);
-    const bool wsl_path = p && p->kind == PROF_WSL && cwd[0] == '/';
-    if (cwd[0] && (wsl_path || path_is_dir(cwd))) {
-        str_copy(out, cap, cwd);
-        return;
+    bool found;
+    if (tab_elevated(t)) {
+        found = process_dir(t, out, cap);       // never the report: it would pick an elevated shell's folder (CFG-2)
+    } else if (p && (p->kind == PROF_POWERSHELL || p->kind == PROF_PWSH || p->kind == PROF_WSL)) {
+        // PowerShell's location and WSL's Linux cwd aren't the process directory: the report first.
+        found = reported_dir(t, p, out, cap) || process_dir(t, out, cap);
+    } else {
+        found = process_dir(t, out, cap) || reported_dir(t, p, out, cap);
     }
-    if (t->pty && pty_query_cwd(t->pty, out, cap) && out[0]) return;
-    str_copy(out, cap, t->start_dir);
+    if (!found) str_copy(out, cap, t->start_dir);
 }
 
-// Copies `s` without control characters (OSC titles come from the child process).
-static void copy_printable(char* out, u32 cap, const char* s) {
-    u32 n = 0;
-    for (; *s && n + 1 < cap; ++s)
-        if ((u8)*s >= 0x20 && *s != 0x7F) out[n++] = *s;
-    if (*s) {   // truncated: don't end inside a UTF-8 sequence
-        u32 lead = n;
-        while (lead && ((u8)out[lead - 1] & 0xC0) == 0x80) --lead;
-        if (lead) {
-            const u8 b = (u8)out[lead - 1];
-            const u32 need = b >= 0xF0 ? 4 : b >= 0xE0 ? 3 : b >= 0xC0 ? 2 : 1;
-            if (n - (lead - 1) < need) n = lead - 1;
-        }
-    }
-    out[n] = 0;
+// A non-elevated shell can't claim to be elevated in the tab label / window title (TERM-2): drops a leading
+// "Administrator:". (Look-alike spellings get through; the Admin pill is the real marker.)
+static const char* drop_admin_claim(const char* s) {
+    const char* p = s;
+    while (*p == ' ') ++p;
+    constexpr char CLAIM[] = "Administrator:";
+    if (_strnicmp(p, CLAIM, sizeof(CLAIM) - 1) != 0) return s;
+    p += sizeof(CLAIM) - 1;
+    while (*p == ' ') ++p;
+    return p;
 }
 
 void tab_title(Tab* t, char* out, u32 cap) {
     if (!cap) return;
-    if (t->custom_title[0]) {
-        copy_printable(out, cap, t->custom_title);
-        return;
-    }
-    char title[TERM_TITLE_MAX] = {};
-    AcquireSRWLockShared(&t->lock);
-    if (t->term.cols) str_copy(title, sizeof(title), t->term.title);
-    ReleaseSRWLockShared(&t->lock);
-    copy_printable(out, cap, title);
-    if (!out[0]) str_copy(out, cap, t->profile_name);
+    out[0] = 0;
+    if (t->custom_title[0] && text_clean(out, cap, t->custom_title)) return;
+    char title[TERM_TITLE_MAX];
+    AcquireSRWLockShared(&t->meta_lock);
+    str_copy(title, sizeof(title), t->shell_title);
+    ReleaseSRWLockShared(&t->meta_lock);
+    text_clean(out, cap, tab_elevated(t) ? title : drop_admin_claim(title));
+    if (!out[0]) text_clean(out, cap, t->profile_name);
 }
 
 // ---- per-frame -----------------------------------------------------------------------------------------
