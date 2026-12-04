@@ -49,17 +49,19 @@ static bool make_cmdline(char* out, u32 cap, const char* exe, const char* args) 
 }
 
 static void add_builtin(ProfileList* l, const char* id, const char* name, u8 kind, const char* exe, const char* args,
-                        const char* env) {
+                        const char* env, bool per_user) {
     char cmd[CFG_CMD_MAX];
     if (!exe[0] || !path_is_file(exe) || !make_cmdline(cmd, sizeof(cmd), exe, args)) return;
     Profile* p = add_profile(l, id, name, kind);
     if (!p) return;
     str_copy(p->cmdline, sizeof(p->cmdline), cmd);
     str_copy(p->env, sizeof(p->env), env);
+    p->per_user = per_user;
 }
 
-// Each "NAME=value" line with %VARS% expanded (whole lines only).
-static void expand_env_lines(const char* env, char* out, u32 cap) {
+// Each "NAME=value" line with %VARS% expanded (whole lines only). False when a line or the result doesn't fit: the
+// unexpanded text is never used instead.
+static bool expand_env_lines(const char* env, char* out, u32 cap) {
     out[0] = 0;
     u32 len = 0;
     const char* p = env;
@@ -68,13 +70,14 @@ static void expand_env_lines(const char* env, char* out, u32 cap) {
         while (*e && *e != '\n') ++e;
         char line[CFG_ENV_MAX], exp[CFG_ENV_MAX];
         u32 n = (u32)(e - p);
-        if (n >= sizeof(line)) n = sizeof(line) - 1;
+        if (n >= sizeof(line)) return false;
         memcpy(line, p, n);
         line[n] = 0;
         if (n && line[n - 1] == '\r') line[--n] = 0;
-        if (n && !str_expand_env(exp, sizeof(exp), line)) str_copy(exp, sizeof(exp), line);
+        if (n && !str_expand_env(exp, sizeof(exp), line)) return false;
         const u32 m = n ? (u32)strlen(exp) : 0;
-        if (m && len + (len ? 1 : 0) + m + 1 <= cap) {
+        if (m) {
+            if (len + (len ? 1 : 0) + m + 1 > cap) return false;
             if (len) out[len++] = '\n';
             memcpy(out + len, exp, m);
             len += m;
@@ -82,26 +85,108 @@ static void expand_env_lines(const char* env, char* out, u32 cap) {
         }
         p = *e ? e + 1 : e;
     }
+    return true;
+}
+
+static bool is_ws(char c) { return c == ' ' || c == '\t'; }
+
+// s[0..n) ends in .exe / .cmd / .bat (what CreateProcess / cmd would start).
+static bool launcher_ext(const char* s, u32 n) {
+    if (n < 5) return false;
+    const char* e = s + n - 4;
+    return !_strnicmp(e, ".exe", 4) || !_strnicmp(e, ".cmd", 4) || !_strnicmp(e, ".bat", 4);
+}
+
+// s[0..n) names an existing file on a local drive, also with ".exe" added when the name has no extension (as
+// CreateProcess does). Relative and network paths are not probed.
+static bool prefix_is_file(const char* s, u32 n) {
+    char p[CFG_CMD_MAX + 8];
+    if (n + 5 > sizeof(p)) return false;
+    memcpy(p, s, n);
+    p[n] = 0;
+    if (!path_is_absolute(p) || path_is_network(p)) return false;
+    if (path_is_file(p)) return true;
+    const char* dot = strrchr(p, '.');
+    const char* slash = strrchr(p, '\\');
+    const char* fwd = strrchr(p, '/');
+    if (fwd > slash) slash = fwd;
+    if (dot && (!slash || dot > slash)) return false;
+    memcpy(p + n, ".exe", 5);
+    return path_is_file(p);
+}
+
+u8 shell_quote_program(const char* cmd, char* out, u32 cap) {
+    if (!cap) return PROF_ISSUE_NONE;
+    str_copy(out, cap, cmd);
+    u32 lead = 0;
+    while (is_ws(cmd[lead])) ++lead;
+    const char* s = cmd + lead;
+    if (*s == '"' || !*s) return PROF_ISSUE_NONE;
+
+    // Word ends (where a whitespace run starts, and the end): the candidate program paths.
+    u32 ends[32], count = 0;
+    for (u32 i = 1; s[i - 1] && count < ARRAY_COUNT(ends); ++i)
+        if ((is_ws(s[i]) || !s[i]) && !is_ws(s[i - 1])) ends[count++] = i;
+    if (count < 2) return PROF_ISSUE_NONE;      // a single word: nothing to quote
+    const u32 first = ends[0];
+
+    u32 pick = 0;
+    for (u32 k = count; k-- > 0 && !pick;)
+        if (prefix_is_file(s, ends[k])) pick = ends[k];
+    if (!pick) {
+        if (launcher_ext(s, first)) return PROF_ISSUE_NONE;     // "py.exe -q", "C:\x\tool.exe args"
+        for (u32 k = 1; k < count && !pick; ++k)
+            if (launcher_ext(s, ends[k])) pick = ends[k];
+    }
+    if (pick) {
+        if (pick == first) return PROF_ISSUE_NONE;
+        const u32 rest = (u32)strlen(s + pick);
+        if (lead + 1 + pick + 1 + rest + 1 > cap) return PROF_ISSUE_UNQUOTED;
+        u32 len = 0;
+        memcpy(out, cmd, lead);
+        len += lead;
+        out[len++] = '"';
+        memcpy(out + len, s, pick);
+        len += pick;
+        out[len++] = '"';
+        memcpy(out + len, s + pick, rest + 1);
+        return PROF_ISSUE_NONE;
+    }
+    // Unresolved: warn when the first word is a path and the next word doesn't look like an argument ("D:\My Tools\x").
+    bool path_like = false;
+    for (u32 i = 0; i < first; ++i) path_like |= s[i] == '\\' || s[i] == '/' || s[i] == ':';
+    u32 next = first;
+    while (is_ws(s[next])) ++next;
+    const bool continues = s[next] != '-' && s[next] != '/';
+    return path_like && continues ? PROF_ISSUE_UNQUOTED : PROF_ISSUE_NONE;
+}
+
+const char* profile_issue_text(const Profile* p) {
+    switch (p->issue) {
+    case PROF_ISSUE_UNQUOTED:
+        return "Quote the program path, e.g. \"D:\\My Tools\\app.exe\" -flag. Unquoted, Windows may run another program "
+               "whose path is a prefix of it (D:\\My.exe).";
+    case PROF_ISSUE_TOO_LONG:
+        return "Too long after expanding %VARIABLES% (command line or environment): this profile can't start.";
+    default: return nullptr;
+    }
 }
 
 void profiles_build(ProfileList* out, const Config* cfg) {
     out->count = 0;
     char exe[CFG_PATH_MAX];
+    bool per_user = false;
 
-    if (!str_expand_env(exe, sizeof(exe), "%ComSpec%") || !path_is_file(exe))
-        str_expand_env(exe, sizeof(exe), "%SystemRoot%\\System32\\cmd.exe");
-    add_builtin(out, "cmd", "Command Prompt", PROF_CMD, exe, nullptr, "");
-
-    str_expand_env(exe, sizeof(exe), "%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
-    add_builtin(out, "powershell", "Windows PowerShell", PROF_POWERSHELL, exe, "-NoLogo", "");
-
-    if (shell_find_pwsh(exe, sizeof(exe))) add_builtin(out, "pwsh", "PowerShell 7", PROF_PWSH, exe, "-NoLogo", "");
-
-    if (shell_find_git_bash(exe, sizeof(exe)))
-        add_builtin(out, "git-bash", "Git Bash", PROF_GIT_BASH, exe, "--login -i", "CHERE_INVOKING=1\nMSYSTEM=MINGW64");
-
-    str_expand_env(exe, sizeof(exe), "%SystemRoot%\\System32\\wsl.exe");
-    add_builtin(out, "wsl", "WSL", PROF_WSL, exe, nullptr, "");
+    if (shell_system_exe("cmd.exe", exe, sizeof(exe)))
+        add_builtin(out, "cmd", "Command Prompt", PROF_CMD, exe, nullptr, "", false);
+    if (shell_system_exe("WindowsPowerShell\\v1.0\\powershell.exe", exe, sizeof(exe)))
+        add_builtin(out, "powershell", "Windows PowerShell", PROF_POWERSHELL, exe, "-NoLogo", "", false);
+    if (shell_find_pwsh(exe, sizeof(exe), &per_user))
+        add_builtin(out, "pwsh", "PowerShell 7", PROF_PWSH, exe, "-NoLogo", "", per_user);
+    if (shell_find_git_bash(exe, sizeof(exe), &per_user))
+        add_builtin(out, "git-bash", "Git Bash", PROF_GIT_BASH, exe, "--login -i", "CHERE_INVOKING=1\nMSYSTEM=MINGW64",
+                    per_user);
+    if (shell_system_exe("wsl.exe", exe, sizeof(exe))) add_builtin(out, "wsl", "WSL", PROF_WSL, exe, nullptr, "", false);
 
     if (!cfg) return;
     for (u32 i = 0; i < cfg->custom_count && i < CUSTOM_PROFILE_MAX; ++i) {
@@ -113,8 +198,14 @@ void profiles_build(ProfileList* out, const Config* cfg) {
         if (profiles_find(out, id)) continue;   // duplicate name: the first one wins
         Profile* p = add_profile(out, id, c->name, PROF_CUSTOM);
         if (!p) return;
-        if (!str_expand_env(p->cmdline, sizeof(p->cmdline), c->cmdline)) str_copy(p->cmdline, sizeof(p->cmdline), c->cmdline);
-        expand_env_lines(c->env, p->env, sizeof(p->env));
+        char expanded[CFG_CMD_MAX];
+        if (!str_expand_env(expanded, sizeof(expanded), c->cmdline) || !expand_env_lines(c->env, p->env, sizeof(p->env))) {
+            p->cmdline[0] = 0;      // listed, but can't start: never the unexpanded or a truncated line
+            p->env[0] = 0;
+            p->issue = PROF_ISSUE_TOO_LONG;
+            continue;
+        }
+        p->issue = shell_quote_program(expanded, p->cmdline, sizeof(p->cmdline));
     }
 }
 
@@ -135,7 +226,7 @@ bool profile_command(const Profile* p, const char* dir, char* out, u32 cap) {
     if (!cap) return false;
     out[0] = 0;
     const u32 n = (u32)strlen(p->cmdline);
-    if (n + 1 > cap) return false;
+    if (!n || n + 1 > cap) return false;
     memcpy(out, p->cmdline, n + 1);
     if (p->kind != PROF_WSL || !dir || !dir[0]) return true;
 

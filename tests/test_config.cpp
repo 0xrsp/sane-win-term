@@ -2,6 +2,7 @@
 #include "core/str.h"
 #include "test.h"
 #include <windows.h>
+#include <sddl.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -413,26 +414,257 @@ TEST(test_config_file, "config: save / load through a temp file") {
     CHECK(b.scrollback == 77 && b.bookmark_count == 3 && configs_equal(&a, &b));
     CHECK(GetFileAttributesW(tmp) == INVALID_FILE_ATTRIBUTES);
 
-    // Oversized files are rejected (defaults).
-    wchar_t huge[MAX_PATH];
-    test_temp_path(L"huge.ini", huge, MAX_PATH);
-    HANDLE f = CreateFileW(huge, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    CHECK(f != INVALID_HANDLE_VALUE);
-    LARGE_INTEGER size;
-    size.QuadPart = 2 * MiB;
-    SetFilePointerEx(f, size, nullptr, FILE_BEGIN);
-    SetEndOfFile(f);
-    CloseHandle(f);
-    CHECK(!config_load(&b, huge));
-    config_defaults(&a);
-    CHECK(configs_equal(&a, &b));
-    DeleteFileW(huge);
     DeleteFileW(path);
 
     wchar_t def[1024];
     config_default_path(def, 1024);
     const size_t n = wcslen(def);
     CHECK(n > 14 && !_wcsicmp(def + n - 14, L"\\sane-term.ini"));
+}
+
+static bool write_file(const wchar_t* path, const void* data, u32 len) {
+    HANDLE f = CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    DWORD wrote = 0;
+    const bool ok = WriteFile(f, data, len, &wrote, nullptr) && wrote == len;
+    CloseHandle(f);
+    return ok;
+}
+
+static u32 read_file(const wchar_t* path, char* buf, u32 cap) {
+    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return 0;
+    DWORD got = 0;
+    ReadFile(f, buf, cap - 1, &got, nullptr);
+    CloseHandle(f);
+    buf[got] = 0;
+    return got;
+}
+
+// Files in the folder of `path` whose names start with its name + `suffix_prefix` (e.g. ".bad-"); deletes them when
+// `remove`.
+static u32 count_siblings(const wchar_t* path, const wchar_t* suffix_prefix, bool remove) {
+    wchar_t pattern[MAX_PATH], dir[MAX_PATH];
+    swprintf(pattern, MAX_PATH, L"%s%s*", path, suffix_prefix);
+    wcsncpy_s(dir, path, _TRUNCATE);
+    wchar_t* slash = wcsrchr(dir, L'\\');
+    if (slash) *slash = 0;
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(pattern, &fd);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    u32 n = 0;
+    do {
+        ++n;
+        if (remove) {
+            wchar_t full[MAX_PATH];
+            swprintf(full, MAX_PATH, L"%s\\%s", dir, fd.cFileName);
+            DeleteFileW(full);
+        }
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    return n;
+}
+
+// Files named *.tmp in the folder of `path`.
+static u32 count_temp_files(const wchar_t* path) {
+    wchar_t pattern[MAX_PATH];
+    wcsncpy_s(pattern, path, _TRUNCATE);
+    wchar_t* slash = wcsrchr(pattern, L'\\');
+    if (!slash) return 0;
+    wcscpy_s(slash + 1, MAX_PATH - (slash + 1 - pattern), L"*");
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(pattern, &fd);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    u32 n = 0;
+    do {
+        const size_t len = wcslen(fd.cFileName);
+        n += len > 4 && !_wcsicmp(fd.cFileName + len - 4, L".tmp");
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    return n;
+}
+
+static size_t note_len() {
+    const char* n = config_portable_note();
+    return n ? strlen(n) : 0;
+}
+
+TEST(test_config_unreadable, "config: an unreadable config is moved aside, never overwritten") {
+    wchar_t path[MAX_PATH];
+    test_temp_path(L"bad.ini", path, MAX_PATH);
+    Config a, b;
+    config_defaults(&a);
+
+    // Missing: defaults, no note.
+    size_t before = note_len();
+    CHECK(!config_load(&b, path) && configs_equal(&a, &b) && note_len() == before);
+
+    // Oversized: moved to bad.ini.bad-<stamp>, defaults, a note; saving then writes a fresh file.
+    HANDLE f = CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    CHECK(f != INVALID_HANDLE_VALUE);
+    LARGE_INTEGER size;
+    size.QuadPart = 2 * MiB;
+    SetFilePointerEx(f, size, nullptr, FILE_BEGIN);
+    SetEndOfFile(f);
+    CloseHandle(f);
+    CHECK(!config_load(&b, path) && configs_equal(&a, &b));
+    CHECK(GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES);
+    CHECK(count_siblings(path, L".bad-", false) == 1);
+    CHECK(note_len() > before && strstr(config_portable_note(), "larger than 1 MiB") && strstr(config_portable_note(), ".bad-"));
+    CHECK(config_save(&a, path) && config_load(&b, path));
+    CHECK(count_siblings(path, L".bad-", true) == 1);
+
+    // UTF-16 (NUL bytes): not parsed as defaults and then overwritten.
+    const wchar_t utf16[] = L"\xFEFF[General]\r\nScrollback=5\r\n";
+    CHECK(write_file(path, utf16, sizeof(utf16) - sizeof(wchar_t)));
+    before = note_len();
+    CHECK(!config_load(&b, path) && configs_equal(&a, &b));
+    CHECK(GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES && note_len() > before);
+    CHECK(count_siblings(path, L".bad-", true) == 1);
+
+    // Can't be opened nor moved (held open without sharing): saving to it is refused for the rest of the run.
+    wchar_t locked[MAX_PATH];
+    test_temp_path(L"locked.ini", locked, MAX_PATH);
+    CHECK(write_file(locked, "[General]\nScrollback=5\n", 23));
+    HANDLE hold = CreateFileW(locked, GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    CHECK(hold != INVALID_HANDLE_VALUE);
+    before = note_len();
+    CHECK(!config_load(&b, locked) && note_len() > before && strstr(config_portable_note(), "not saved"));
+    CloseHandle(hold);
+    CHECK(!config_save(&a, locked));
+    char text[64];
+    CHECK(read_file(locked, text, sizeof(text)) == 23 && strstr(text, "Scrollback=5"));
+    CHECK(count_siblings(locked, L".bad-", false) == 0);
+    DeleteFileW(locked);
+    DeleteFileW(path);
+}
+
+TEST(test_config_save_temp, "config: save never follows or clobbers a planted temp file") {
+    wchar_t path[MAX_PATH], tmp[MAX_PATH], target[MAX_PATH];
+    test_temp_path(L"plant\\sane-term.ini", path, MAX_PATH);
+    test_temp_path(L"plant", tmp, MAX_PATH);
+    CreateDirectoryW(tmp, nullptr);
+    swprintf(tmp, MAX_PATH, L"%s.tmp", path);
+    test_temp_path(L"plant-target.txt", target, MAX_PATH);
+
+    // The old fixed temp name as a regular file: left alone.
+    CHECK(write_file(tmp, "keep", 4));
+    Config a, b;
+    fill_config(&a);
+    CHECK(config_save(&a, path) && config_load(&b, path) && configs_equal(&a, &b));
+    char text[64];
+    CHECK(read_file(tmp, text, sizeof(text)) == 4 && !strcmp(text, "keep"));
+    DeleteFileW(tmp);
+
+    // ... as a symlink to another file (needs Developer Mode or the privilege; skipped otherwise): not followed.
+    CHECK(write_file(target, "target", 6));
+    if (CreateSymbolicLinkW(tmp, target, SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE)) {
+        CHECK(config_save(&a, path));
+        CHECK(read_file(target, text, sizeof(text)) == 6 && !strcmp(text, "target"));
+        DeleteFileW(tmp);
+    } else if (g_verbose) {
+        printf("    (symlink part skipped: error %lu)\n", GetLastError());
+    }
+    // ... as a hard link to another file (no privilege needed): the other file isn't truncated.
+    if (CreateHardLinkW(tmp, target, nullptr)) {
+        CHECK(config_save(&a, path));
+        CHECK(read_file(target, text, sizeof(text)) == 6 && !strcmp(text, "target"));
+        DeleteFileW(tmp);
+    } else {
+        CHECKF(false, "CreateHardLinkW: error %lu", GetLastError());
+    }
+    // No temp files left behind (only the planted ones, now removed).
+    CHECK(count_temp_files(path) == 0);
+    DeleteFileW(target);
+    DeleteFileW(path);
+    test_temp_path(L"plant", tmp, MAX_PATH);
+    RemoveDirectoryW(tmp);
+}
+
+// A folder (and the files created in it) with an explicit DACL: SYSTEM, Administrators and the current user, plus
+// `extra` ACEs (SDDL).
+static bool make_dir_with_acl(const wchar_t* dir, const wchar_t* extra) {
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return false;
+    union {
+        TOKEN_USER user;
+        u8 buf[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
+    } u;
+    DWORD size = 0;
+    const bool got = GetTokenInformation(token, TokenUser, u.buf, sizeof(u.buf), &size) != 0;
+    CloseHandle(token);
+    LPWSTR sid = nullptr;
+    if (!got || !ConvertSidToStringSidW(u.user.User.Sid, &sid)) return false;
+    wchar_t sddl[512];
+    swprintf(sddl, 512, L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;%s)%s", sid, extra);
+    LocalFree(sid);
+    SECURITY_ATTRIBUTES sa = { sizeof(sa), nullptr, FALSE };
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1, &sa.lpSecurityDescriptor, nullptr))
+        return false;
+    const bool ok = CreateDirectoryW(dir, &sa) != 0;
+    LocalFree(sa.lpSecurityDescriptor);
+    return ok;
+}
+
+TEST(test_config_portable_trust, "config: portable ini trust (Mark of the Web, owner, ACLs)") {
+    wchar_t dir[MAX_PATH], ini[MAX_PATH], ads[MAX_PATH];
+    char why[256];
+
+    // A private folder: trusted.
+    test_temp_path(L"portable-ok", dir, MAX_PATH);
+    CHECK(make_dir_with_acl(dir, L""));
+    swprintf(ini, MAX_PATH, L"%s\\sane-term.ini", dir);
+    CHECK(write_file(ini, "[General]\n", 10));
+    CHECKF(config_portable_ini_ok(ini, why, sizeof(why)), "why: %s", why);
+
+    // Mark of the Web from the internet (ZoneId=3): rejected. Local / intranet zones are fine.
+    swprintf(ads, MAX_PATH, L"%s:Zone.Identifier", ini);
+    const char motw[] = "[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=https://example.invalid/sane-term.zip\r\n";
+    CHECK(write_file(ads, motw, sizeof(motw) - 1));
+    CHECK(!config_portable_ini_ok(ini, why, sizeof(why)) && strstr(why, "Mark of the Web"));
+    const char intranet[] = "[ZoneTransfer]\r\nZoneId=1\r\n";
+    CHECK(write_file(ads, intranet, sizeof(intranet) - 1));
+    CHECKF(config_portable_ini_ok(ini, why, sizeof(why)), "why: %s", why);
+    const char no_zone[] = "[ZoneTransfer]\r\n";
+    CHECK(write_file(ads, no_zone, sizeof(no_zone) - 1));     // no zone: treated as untrusted
+    CHECK(!config_portable_ini_ok(ini, why, sizeof(why)));
+    DeleteFileW(ads);
+    CHECK(config_portable_ini_ok(ini, why, sizeof(why)));
+
+    // The file writable by Users: rejected.
+    wchar_t ini2[MAX_PATH];
+    swprintf(ini2, MAX_PATH, L"%s\\writable.ini", dir);
+    SECURITY_ATTRIBUTES sa = { sizeof(sa), nullptr, FALSE };
+    CHECK(ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;FA;;;OW)(A;;FW;;;BU)",
+                                                               SDDL_REVISION_1, &sa.lpSecurityDescriptor, nullptr));
+    HANDLE f = CreateFileW(ini2, GENERIC_WRITE, 0, &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    LocalFree(sa.lpSecurityDescriptor);
+    CHECK(f != INVALID_HANDLE_VALUE);
+    if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+    CHECK(!config_portable_ini_ok(ini2, why, sizeof(why)) && strstr(why, "other users can change it"));
+    DeleteFileW(ini2);
+    DeleteFileW(ini);
+    RemoveDirectoryW(dir);
+
+    // A folder where Everyone may add files (like the root of a secondary drive): rejected.
+    test_temp_path(L"portable-open", dir, MAX_PATH);
+    CHECK(make_dir_with_acl(dir, L"(A;;0x2;;;WD)"));
+    swprintf(ini, MAX_PATH, L"%s\\sane-term.ini", dir);
+    CHECK(write_file(ini, "[General]\n", 10));
+    CHECK(!config_portable_ini_ok(ini, why, sizeof(why)) && strstr(why, "its folder"));
+    DeleteFileW(ini);
+    RemoveDirectoryW(dir);
+
+    // Authenticated Users with inherited Modify (C:\ subfolders, secondary drives): rejected.
+    test_temp_path(L"portable-au", dir, MAX_PATH);
+    CHECK(make_dir_with_acl(dir, L"(A;OICI;0x1301bf;;;AU)"));
+    swprintf(ini, MAX_PATH, L"%s\\sane-term.ini", dir);
+    CHECK(write_file(ini, "[General]\n", 10));
+    CHECK(!config_portable_ini_ok(ini, why, sizeof(why)));
+    DeleteFileW(ini);
+    RemoveDirectoryW(dir);
+
+    CHECK(!config_portable_ini_ok(L"", why, sizeof(why)));
 }
 
 TEST(test_config_resolve_dir, "config: resolve dir") {
@@ -451,4 +683,11 @@ TEST(test_config_resolve_dir, "config: resolve dir") {
     SetEnvironmentVariableW(L"SANE_TERM_TEST_DIR", nullptr);
     config_resolve_dir("C:\\plain", got, sizeof(got));
     CHECK(!strcmp(got, "C:\\plain"));
+
+    // Too long after expansion: false and empty, never the raw text or a truncated prefix.
+    SetEnvironmentVariableW(L"SANE_TERM_TEST_DIR", L"C:\\0123456789\\0123456789\\0123456789");
+    char small[24];
+    CHECK(!config_resolve_dir("%SANE_TERM_TEST_DIR%", small, sizeof(small)) && small[0] == 0);
+    CHECK(config_resolve_dir("%SANE_TERM_TEST_DIR%", got, sizeof(got)));
+    SetEnvironmentVariableW(L"SANE_TERM_TEST_DIR", nullptr);
 }

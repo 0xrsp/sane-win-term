@@ -96,12 +96,19 @@ u32 utf8_encode(u32 cp, char* out) {
 }
 
 bool str_expand_env(char* out, u32 cap, const char* s) {
+    if (!cap) return false;
+    out[0] = 0;
+    if (!s || !*s) return true;
     wchar_t in[2048], exp[2048];
-    if (!wide_from_utf8(in, ARRAY_COUNT(in), s) && s && *s) return false;
+    const int need_in = MultiByteToWideChar(CP_UTF8, 0, s, -1, nullptr, 0);
+    if (need_in <= 0 || need_in > (int)ARRAY_COUNT(in)) return false;
+    MultiByteToWideChar(CP_UTF8, 0, s, -1, in, ARRAY_COUNT(in));
     const DWORD n = ExpandEnvironmentStringsW(in, exp, ARRAY_COUNT(exp));
     if (n == 0 || n > ARRAY_COUNT(exp)) return false;
-    const u32 len = utf8_from_wide(out, cap, exp);
-    return len > 0 || !exp[0];
+    const int need_out = WideCharToMultiByte(CP_UTF8, 0, exp, -1, nullptr, 0, nullptr, nullptr);
+    if (need_out <= 0 || (u32)need_out > cap) return false;
+    WideCharToMultiByte(CP_UTF8, 0, exp, -1, out, (int)cap, nullptr, nullptr);
+    return true;
 }
 
 static DWORD attrs8(const char* path8) {
@@ -118,4 +125,23 @@ bool path_is_dir(const char* path8) {
 bool path_is_file(const char* path8) {
     const DWORD a = attrs8(path8);
     return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+static bool is_sep(char c) { return c == '\\' || c == '/'; }
+
+static bool is_drive_letter(char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); }
+
+bool path_is_network(const char* path8) {
+    if (!path8) return false;
+    if (is_sep(path8[0]) && is_sep(path8[1])) return true;     // UNC, \\?\..., \\.\..., //host/share
+    if (!is_drive_letter(path8[0]) || path8[1] != ':') return false;
+    // GetDriveTypeW asks the mount manager / redirector; it doesn't contact the server.
+    const wchar_t root[4] = { (wchar_t)path8[0], L':', L'\\', 0 };
+    return GetDriveTypeW(root) == DRIVE_REMOTE;
+}
+
+bool path_is_absolute(const char* path8) {
+    if (!path8) return false;
+    if (is_sep(path8[0]) && is_sep(path8[1])) return true;
+    return is_drive_letter(path8[0]) && path8[1] == ':' && is_sep(path8[2]);
 }
