@@ -205,7 +205,42 @@ void sink_str(Sink* k, const char* s) {
     while (*s) sink_put(k, *s++);
 }
 
-const char kPasteEnd[] = "\x1b[201~";
+// Length of the valid UTF-8 sequence at p[0..n) (n >= 1), 0 when it is malformed (overlong, surrogate, > U+10FFFF,
+// truncated, stray continuation byte); *cp gets the code point.
+u32 utf8_seq(const u8* p, u32 n, u32* cp) {
+    const u8 b = p[0];
+    if (b < 0x80) {
+        *cp = b;
+        return 1;
+    }
+    u32 need, v;
+    u8 lo = 0x80, hi = 0xBF;        // allowed range of the first continuation byte
+    if (b >= 0xC2 && b <= 0xDF) {
+        need = 1;
+        v = b & 0x1Fu;
+    } else if (b >= 0xE0 && b <= 0xEF) {
+        need = 2;
+        v = b & 0x0Fu;
+        if (b == 0xE0) lo = 0xA0;   // overlong
+        if (b == 0xED) hi = 0x9F;   // surrogates
+    } else if (b >= 0xF0 && b <= 0xF4) {
+        need = 3;
+        v = b & 0x07u;
+        if (b == 0xF0) lo = 0x90;   // overlong
+        if (b == 0xF4) hi = 0x8F;   // > U+10FFFF
+    } else {
+        return 0;
+    }
+    if (n <= need) return 0;
+    for (u32 i = 1; i <= need; ++i) {
+        if (p[i] < lo || p[i] > hi) return 0;
+        v = (v << 6) | (p[i] & 0x3Fu);
+        lo = 0x80;
+        hi = 0xBF;
+    }
+    *cp = v;
+    return need + 1;
+}
 
 }  // namespace
 
@@ -226,35 +261,20 @@ u32 input_paste(const Term* t, const char* utf8, u32 len, char* out, u32 cap) {
             ++i;
             continue;
         }
-        if (bracketed) {
-            if (c == 0x1b) {
-                // A run of ESCs: drop all of them when the text after the run is "[201~", so no end marker can
-                // survive or be re-formed by the removal; the "[201~" itself stays as plain text.
-                u32 j = i;
-                while (j < len && p[j] == 0x1b) ++j;
-                const bool marker = len - j >= 5 && memcmp(p + j, kPasteEnd + 1, 5) == 0;
-                if (!marker)
-                    for (u32 e = i; e < j; ++e) sink_put(&k, '\x1b');
-                i = j;
-                continue;
-            }
-            sink_put(&k, (char)c);
+        u32 cp = 0;
+        const u32 n = utf8_seq(p + i, len - i, &cp);
+        if (n == 0) {           // malformed byte: dropped (it could be a raw C1)
             ++i;
             continue;
         }
-        // Not bracketed: drop C0 controls except TAB, DEL, and C1 controls (UTF-8 C2 80..C2 9F).
-        if ((c < 0x20 && c != '\t') || c == 0x7f) {
-            ++i;
-            continue;
-        }
-        if (c == 0xC2 && i + 1 < len && p[i + 1] >= 0x80 && p[i + 1] <= 0x9F) {
-            i += 2;
-            continue;
-        }
-        sink_put(&k, (char)c);
-        ++i;
+        // Same filter in both modes (TERM-5 / GUI-5): TAB stays; other C0, ESC, DEL and C1 are dropped, so pasted
+        // text can't carry escape sequences, ^C / ^Z, or a bracketed-paste end marker.
+        const bool control = (cp < 0x20 && cp != '\t') || (cp >= 0x7F && cp <= 0x9F);
+        if (!control)
+            for (u32 e = 0; e < n; ++e) sink_put(&k, (char)p[i + e]);
+        i += n;
     }
-    if (bracketed) sink_str(&k, kPasteEnd);
+    if (bracketed) sink_str(&k, "\x1b[201~");
     if (cap) out[k.n < cap ? k.n : cap - 1] = 0;
     return k.n;
 }
@@ -287,9 +307,11 @@ u32 input_mouse(const Term* t, u32 button, bool press, bool motion, u32 col, u32
         put(&s, press || motion ? 'M' : 'm');
         return emit(&s, out, cap);
     }
-    // X10 / normal encoding: release is button 3 (which button is lost); coordinates limited to 223.
+    // X10 / normal encoding: release is button 3 (which button is lost). Each coordinate is one byte 33 + n; the
+    // ConPTY input is UTF-8, so bytes >= 0x80 would merge into characters (and 0x7F reads as Backspace): positions
+    // beyond column / row 94 (n > 93) aren't reported without SGR mode (GUI-7).
     if (!press && !motion) cb = (cb & ~3u) | 3u;
-    if (col > 222 || row > 222) return 0;
+    if (col > 93 || row > 93) return 0;
     put_str(&s, "\x1b[M");
     put(&s, (char)(32 + cb));
     put(&s, (char)(32 + col + 1));

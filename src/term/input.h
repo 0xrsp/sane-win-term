@@ -23,13 +23,15 @@ u32 input_key(const Term* t, u32 vk, u8 mods, char* out, u32 cap);
 // ESC prefix when `mods` has KMOD_ALT but not KMOD_CTRL (AltGr = Ctrl+Alt produces plain text).
 u32 input_char(u32 cp, u8 mods, char* out, u32 cap);
 
-// Clipboard text → bytes: CRLF and LF become CR; wrapped in ESC[200~ … ESC[201~ in bracketed-paste mode, with any
-// embedded ESC[201~ removed. Control characters other than CR / TAB / LF are dropped unless bracketed. Returns the
-// full length needed (like snprintf); writes at most cap - 1 bytes + NUL.
+// Clipboard text → bytes: CRLF and LF become CR; wrapped in ESC[200~ … ESC[201~ in bracketed-paste mode. In both
+// modes every control character except TAB / CR / LF is dropped (other C0, ESC, DEL, C1 U+0080..U+009F), and so
+// are malformed UTF-8 bytes: no escape sequence, ^C / ^Z or end marker can come from the clipboard. Returns the full
+// length needed (like snprintf); writes at most cap - 1 bytes + NUL. Output never exceeds len + 12.
 u32 input_paste(const Term* t, const char* utf8, u32 len, char* out, u32 cap);
 
 // Mouse report for the current mouse mode (0 when the mode doesn't report this event). button: 0 left, 1 middle,
 // 2 right, 3 = release (X10 encoding), 64 / 65 = wheel up / down; `motion` = drag / move event. col / row 0-based.
+// Without SGR (1006) only col / row <= 93 are reported (one byte each, below 0x7F).
 u32 input_mouse(const Term* t, u32 button, bool press, bool motion, u32 col, u32 row, u8 mods, char* out, u32 cap);
 
 // Focus in / out report (ESC[I / ESC[O) when MODE_FOCUS_EVENTS is set; 0 otherwise.

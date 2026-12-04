@@ -207,17 +207,25 @@ TEST(test_input_paste_plain, "input: paste normalizes newlines and drops control
     // "\r\n" split at the very end, empty input.
     CHECK(input_paste(nullptr, "x\r", 2, b, sizeof(b)) == 2 && !strcmp(b, "x\r"));
     CHECK(input_paste(nullptr, "", 0, b, sizeof(b)) == 0 && b[0] == 0);
+    // Malformed UTF-8 (raw C1 byte, truncated / overlong sequences) is dropped; valid 3- and 4-byte text stays.
+    const char bad[] = "a\x9B" "b\xC0\xAF" "c\xE2\x82" "d\xE2\x82\xAC\xF0\x9F\x98\x80" "e\xC2";
+    const u32 m = input_paste(nullptr, bad, sizeof(bad) - 1, b, sizeof(b));
+    const char good[] = "abcd\xE2\x82\xAC\xF0\x9F\x98\x80" "e";
+    CHECKF(same(b, m, good, sizeof(good) - 1), "got \"%s\"", show(b, m));
+    // ^C / ^Z / ^D / NUL / BS never reach the shell.
+    const char ctl[] = "x\x03y\x1az\x04\x00\x08!";
+    CHECK(input_paste(nullptr, ctl, sizeof(ctl) - 1, b, sizeof(b)) == 4 && !strcmp(b, "xyz!"));
 }
 
-TEST(test_input_paste_bracketed, "input: bracketed paste wraps and neutralizes ESC[201~") {
+TEST(test_input_paste_bracketed, "input: bracketed paste wraps and filters controls (no ESC[201~)") {
     ModeTerm br(MODE_BRACKETED_PASTE);
     char b[128];
     u32 n = input_paste(&br.t, "ls\r\n", 4, b, sizeof(b));
     CHECKF(same(b, n, "\x1b[200~ls\r\x1b[201~", 15), "got \"%s\"", show(b, n));
-    // Controls survive in bracketed mode, the end marker does not.
-    const char evil[] = "a\x1b[201~rm -rf\x03\x1b[1mb";
+    // The same filter as unbracketed: controls, ESC sequences and the end marker are gone; TAB / newlines stay.
+    const char evil[] = "a\x1b[201~rm -rf\x03\x1b[1mb\t\xC2\x9B" "1~\x7f\r\n";
     n = input_paste(&br.t, evil, sizeof(evil) - 1, b, sizeof(b));
-    const char want[] = "\x1b[200~a[201~rm -rf\x03\x1b[1mb\x1b[201~";
+    const char want[] = "\x1b[200~a[201~rm -rf[1mb\t1~\r\x1b[201~";
     CHECKF(same(b, n, want, sizeof(want) - 1), "got \"%s\"", show(b, n));
     // Removal must not re-form a marker: ESC ESC [201~ and ESC [20 ESC [201~ 1~.
     const char tricky[] = "\x1b\x1b[201~|\x1b[20\x1b[201~1~";
@@ -226,9 +234,12 @@ TEST(test_input_paste_bracketed, "input: bracketed paste wraps and neutralizes E
     for (u32 i = 0; i + 6 <= n; ++i)
         if (!memcmp(b + i, "\x1b[201~", 6)) ++markers;
     CHECKF(markers == 1 && same(b + n - 6, 6, "\x1b[201~", 6), "got \"%s\"", show(b, n));
-    // Marker split at the end of the input stays (it is incomplete).
+    // A marker split at the end of the input loses its ESC too: only our own closing marker has one.
     n = input_paste(&br.t, "x\x1b[201", 6, b, sizeof(b));
-    CHECKF(same(b, n, "\x1b[200~x\x1b[201\x1b[201~", 18), "got \"%s\"", show(b, n));
+    CHECKF(same(b, n, "\x1b[200~x[201\x1b[201~", 17), "got \"%s\"", show(b, n));
+    u32 escs = 0;
+    for (u32 i = 0; i < n; ++i) escs += b[i] == 0x1b;
+    CHECK(escs == 2);
 }
 
 TEST(test_input_paste_truncation, "input: paste returns the full length, truncates safely") {
@@ -263,10 +274,20 @@ TEST(test_input_mouse_x10, "input: mouse X10 encoding + limits") {
     n = input_mouse(&x10.t, 65, true, false, 1, 1, 0, b, sizeof(b));
     CHECK(n == 6 && (u8)b[3] == 32 + 65);
     CHECK(input_mouse(&x10.t, 64, false, false, 1, 1, 0, b, sizeof(b)) == 0);    // no wheel release
-    n = input_mouse(&x10.t, 0, true, false, 222, 222, 0, b, sizeof(b));
-    CHECK(n == 6 && (u8)b[4] == 255 && (u8)b[5] == 255);
-    CHECK(input_mouse(&x10.t, 0, true, false, 223, 0, 0, b, sizeof(b)) == 0);
+    // Coordinates stay single ASCII bytes below DEL: 93 is the last reportable column / row.
+    n = input_mouse(&x10.t, 0, true, false, 93, 93, 0, b, sizeof(b));
+    CHECK(n == 6 && (u8)b[4] == 126 && (u8)b[5] == 126);
+    CHECK(input_mouse(&x10.t, 0, true, false, 94, 0, 0, b, sizeof(b)) == 0);
+    CHECK(input_mouse(&x10.t, 0, true, false, 0, 94, 0, b, sizeof(b)) == 0);
+    CHECK(input_mouse(&x10.t, 0, true, false, 222, 222, 0, b, sizeof(b)) == 0);
     CHECK(input_mouse(&x10.t, 0, true, false, 0, 500, 0, b, sizeof(b)) == 0);
+    // The button byte never reaches 0x7F either (wheel + all modifiers).
+    n = input_mouse(&x10.t, 65, true, false, 0, 0, KMOD_SHIFT | KMOD_ALT | KMOD_CTRL, b, sizeof(b));
+    CHECK(n == 6 && (u8)b[3] < 0x7F);
+    // SGR has no such limit.
+    ModeTerm sgr(MODE_MOUSE_X10 | MODE_MOUSE_SGR);
+    n = input_mouse(&sgr.t, 0, true, false, 94, 200, 0, b, sizeof(b));
+    CHECK(same(b, n, "\x1b[<0;95;201M", 12));
 }
 
 TEST(test_input_mouse_sgr, "input: mouse SGR 1006 encoding") {
