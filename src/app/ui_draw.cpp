@@ -114,25 +114,6 @@ void ui_check_mark(ImDrawList* dl, ImVec2 c, f32 size, ImU32 col) {
     dl->PathStroke(col, th);
 }
 
-void ui_shadow(ImDrawList* dl, ImVec2 min, ImVec2 max, f32 rounding, f32 spread) {
-    const i32 n = (i32)spread;
-    for (i32 i = 1; i <= n; ++i) {
-        const f32 t = 1.0f - ((f32)i - 0.5f) / (f32)n;
-        const ImVec4 c = with_alpha(g_pal.shadow, g_pal.shadow.w * t * t * t);
-        const f32 o = (f32)i;
-        dl->AddRect(ImVec2(min.x - o, min.y - o), ImVec2(max.x + o, max.y + o), ImGui::ColorConvertFloat4ToU32(c), rounding + o, 1.0f);
-    }
-}
-
-void ui_window_shadow() {
-    ImGuiWindow* w = ImGui::GetCurrentWindow();
-    const ImGuiViewport* vp = ImGui::GetMainViewport();
-    w->DrawList->PushClipRect(vp->Pos, ImVec2(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y), false);
-    ui_shadow(w->DrawList, w->Pos, ImVec2(w->Pos.x + w->Size.x, w->Pos.y + w->Size.y), w->WindowRounding,
-              ui_px((w->Flags & ImGuiWindowFlags_Modal) ? 18.0f : 12.0f));
-    w->DrawList->PopClipRect();
-}
-
 // ---- widgets -----------------------------------------------------------------------------------------------
 
 bool ui_icon_button(const char* id_str, UiIcon icon, ImVec2 size, f32 icon_size) {
@@ -140,7 +121,7 @@ bool ui_icon_button(const char* id_str, UiIcon icon, ImVec2 size, f32 icon_size)
     if (w->SkipItems) return false;
     const ImGuiID id = w->GetID(id_str);
     const ImRect bb(w->DC.CursorPos, ImVec2(w->DC.CursorPos.x + size.x, w->DC.CursorPos.y + size.y));
-    ImGui::ItemSize(size, 0.0f);
+    ImGui::ItemSize(size);      // no text baseline: keeps a form row's height when it ends with this button
     if (!ImGui::ItemAdd(bb, id)) return false;
     bool hovered, held;
     const bool pressed = ImGui::ButtonBehavior(bb, id, &hovered, &held);
@@ -175,7 +156,7 @@ static bool toggle_item(const char* label, ToggleItem* t) {
     if (w->SkipItems) return false;
     const ImGuiStyle& st = ImGui::GetStyle();
     t->id = w->GetID(label);
-    const f32 fh = ImGui::GetFrameHeight(), box = roundf(ImGui::GetFontSize() + ui_px(4.0f));
+    const f32 fh = ImGui::GetFrameHeight(), box = roundf(ImGui::GetFontSize());
     const ImVec2 ls = ImGui::CalcTextSize(label, nullptr, true);
     const ImVec2 pos = w->DC.CursorPos;
     t->bb = ImRect(pos, ImVec2(pos.x + box + (ls.x > 0.0f ? st.ItemInnerSpacing.x + ls.x : 0.0f), pos.y + fh));
@@ -189,8 +170,12 @@ static bool toggle_item(const char* label, ToggleItem* t) {
     return true;
 }
 
-static ImVec4 unchecked_fill(bool hovered) { return hovered ? theme_mix(g_pal.field, g_pal.text, 0.06f) : g_pal.field; }
+// Hairline outline of an unchecked box / circle: brighter while hovered.
+static ImVec4 toggle_edge(const ToggleItem& t) {
+    return t.hovered || t.held ? theme_mix(g_pal.border_strong, g_pal.text, 0.3f) : g_pal.border_strong;
+}
 
+// Checked: the hairline turns accent and an accent check sits inside; no fill.
 bool ui_checkbox(const char* label, bool* v) {
     ToggleItem t;
     if (!toggle_item(label, &t)) return false;
@@ -199,14 +184,10 @@ bool ui_checkbox(const char* label, bool* v) {
         ImGui::MarkItemEdited(t.id);
     }
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    const f32 r = ui_px(4.0f);
-    if (*v) {
-        dl->AddRectFilled(t.box.Min, t.box.Max, ui_col(accent_state(t.hovered, t.held)), r);
-        ui_check_mark(dl, t.box.GetCenter(), t.box.GetWidth() * 0.62f, ui_col(g_pal.on_accent));
-    } else {
-        dl->AddRectFilled(t.box.Min, t.box.Max, ui_col(unchecked_fill(t.hovered)), r);
-        dl->AddRect(t.box.Min, t.box.Max, ui_col(g_pal.border_strong), r, 1.0f);
-    }
+    const f32 r = ui_px(3.0f);
+    if (t.held) dl->AddRectFilled(t.box.Min, t.box.Max, ui_col(g_pal.press), r);
+    dl->AddRect(t.box.Min, t.box.Max, ui_col(*v ? accent_state(t.hovered, t.held) : toggle_edge(t)), r, 1.0f);
+    if (*v) ui_check_mark(dl, t.box.GetCenter(), t.box.GetWidth() * 0.72f, ui_col(accent_state(t.hovered, t.held)));
     return t.pressed;
 }
 
@@ -216,13 +197,9 @@ bool ui_radio(const char* label, bool active) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 c = t.box.GetCenter();
     const f32 r = t.box.GetWidth() * 0.5f;
-    if (active) {
-        dl->AddCircleFilled(c, r, ui_col(accent_state(t.hovered, t.held)));
-        dl->AddCircleFilled(c, r * (t.hovered ? 0.46f : 0.40f), ui_col(g_pal.on_accent));
-    } else {
-        dl->AddCircleFilled(c, r, ui_col(unchecked_fill(t.hovered)));
-        dl->AddCircle(c, r - 0.5f, ui_col(g_pal.border_strong), 0, 1.0f);
-    }
+    if (t.held) dl->AddCircleFilled(c, r, ui_col(g_pal.press));
+    dl->AddCircle(c, r - 0.5f, ui_col(active ? accent_state(t.hovered, t.held) : toggle_edge(t)), 0, 1.0f);
+    if (active) dl->AddCircleFilled(c, roundf(r * 0.5f), ui_col(accent_state(t.hovered, t.held)));
     if (t.pressed) ImGui::MarkItemEdited(t.id);
     return t.pressed;
 }
@@ -230,13 +207,8 @@ bool ui_radio(const char* label, bool active) {
 // A field's 1 px outline: accent while open / active, stronger while hovered.
 static void field_border(ImDrawList* dl, const ImRect& bb, bool hovered, bool focused) {
     const f32 r = ImGui::GetStyle().FrameRounding;
-    if (focused) {
-        dl->AddRect(ImVec2(bb.Min.x - 1.0f, bb.Min.y - 1.0f), ImVec2(bb.Max.x + 1.0f, bb.Max.y + 1.0f),
-                    ui_col(with_alpha(g_pal.accent, 0.28f)), r + 1.0f, 1.0f);
-        dl->AddRect(bb.Min, bb.Max, ui_col(g_pal.accent), r, 1.0f);
-    } else {
-        dl->AddRect(bb.Min, bb.Max, ui_col(hovered ? theme_mix(g_pal.border, g_pal.border_strong, 0.45f) : g_pal.border), r, 1.0f);
-    }
+    const ImVec4 col = focused ? g_pal.accent : hovered ? theme_mix(g_pal.border, g_pal.border_strong, 0.6f) : g_pal.border;
+    dl->AddRect(bb.Min, bb.Max, ui_col(col), r, 1.0f);
 }
 
 bool ui_combo(const char* id_str, const char* preview, ImGuiComboFlags flags) {
@@ -283,44 +255,42 @@ bool ui_combo(const char* id_str, const char* preview, ImGuiComboFlags flags) {
     ImGui::PushStyleVarX(ImGuiStyleVar_FramePadding, pad);
     const bool ok = ImGui::BeginComboPopup(popup_id, ImRect(bb.Min.x, bb.Min.y - pad, bb.Max.x, bb.Max.y + pad), flags);
     ImGui::PopStyleVar(2);
-    if (ok) ui_window_shadow();
     return ok;
 }
 
 bool ui_segmented(const char* id_str, const char* const* labels, u32 count, u32* index) {
     if (ImGui::GetCurrentWindow()->SkipItems || count == 0) return false;
-    const f32 fh = ImGui::GetFrameHeight(), pad = ui_px(3.0f), r = ImGui::GetStyle().FrameRounding;
+    const f32 fh = ImGui::GetFrameHeight(), r = ImGui::GetStyle().FrameRounding;
     f32 seg_w = 0.0f;
     for (u32 i = 0; i < count; ++i) seg_w = fmaxf(seg_w, ImGui::CalcTextSize(labels[i]).x);
-    seg_w = roundf(seg_w + ui_px(28.0f));
-    const ImVec2 p0 = ImGui::GetCursorScreenPos(), size(seg_w * (f32)count + pad * 2.0f, fh);
+    seg_w = roundf(seg_w + ui_px(24.0f));
+    const ImVec2 p0 = ImGui::GetCursorScreenPos(), size(seg_w * (f32)count, fh);
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(p0, ImVec2(p0.x + size.x, p0.y + size.y), ui_col(g_pal.page), r);
-    dl->AddRect(p0, ImVec2(p0.x + size.x, p0.y + size.y), ui_col(g_pal.border), r, 1.0f);
 
     bool changed = false;
     ImGui::PushID(id_str);
     for (u32 i = 0; i < count; ++i) {
-        const ImVec2 a(p0.x + pad + seg_w * (f32)i, p0.y + pad), b(a.x + seg_w, p0.y + fh - pad);
+        const ImVec2 a(p0.x + seg_w * (f32)i, p0.y), b(a.x + seg_w, p0.y + fh);
         ImGui::SetCursorScreenPos(a);
         ImGui::PushID((int)i);
         if (ImGui::InvisibleButton("##seg", ImVec2(b.x - a.x, b.y - a.y)) && *index != i) {
             *index = i;
             changed = true;
         }
-        const bool hovered = ImGui::IsItemHovered(), sel = *index == i;
+        const bool hovered = ImGui::IsItemHovered(), held = ImGui::IsItemActive(), sel = *index == i;
         ImGui::PopID();
-        if (sel) {
-            dl->AddRectFilled(a, b, ui_col(theme_is_dark() ? theme_mix(g_pal.field, g_pal.text, 0.09f) : g_pal.surface), r - 1.0f);
-            dl->AddRect(a, b, ui_col(g_pal.border), r - 1.0f, 1.0f);
-        } else if (hovered) {
-            dl->AddRectFilled(a, b, ui_col(g_pal.hover), r - 1.0f);
+        if (sel || held) {      // a faint overlay, rounded on the control's outer corners only
+            const ImDrawFlags corners = count == 1 ? ImDrawFlags_RoundAll : i == 0 ? ImDrawFlags_RoundLeft
+                                        : i + 1 == count ? ImDrawFlags_RoundRight : ImDrawFlags_RoundNone;
+            dl->AddRectFilled(a, b, ui_col(held ? g_pal.press : g_pal.hover), r, corners);
         }
+        if (i > 0) dl->AddRectFilled(ImVec2(a.x, a.y + 1.0f), ImVec2(a.x + 1.0f, b.y - 1.0f), ui_col(g_pal.border));
         const ImVec2 ts = ImGui::CalcTextSize(labels[i]);
         dl->AddText(ImVec2(roundf((a.x + b.x - ts.x) * 0.5f), roundf((a.y + b.y - ts.y) * 0.5f)),
                     ui_col(sel || hovered ? g_pal.text : g_pal.text_dim), labels[i]);
     }
     ImGui::PopID();
+    dl->AddRect(p0, ImVec2(p0.x + size.x, p0.y + size.y), ui_col(g_pal.border), r, 1.0f);
     ImGui::SetCursorScreenPos(p0);      // the layout item: the whole control
     ImGui::Dummy(size);
     return changed;
@@ -336,30 +306,44 @@ bool ui_slider(const char* id_str, f32* v, f32 v_min, f32 v_max, f32 width) {
     ImGui::ItemSize(bb, g.Style.FramePadding.y);
     if (!ImGui::ItemAdd(bb, id, nullptr, ImGuiItemFlags_Inputable)) return false;
 
+    // Ctrl+click (or Enter while focused) turns it into a text field, like ImGui's sliders.
     const bool hovered = ImGui::ItemHoverable(bb, id, g.LastItemData.ItemFlags);
-    if ((hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left, ImGuiInputFlags_None, id)) || g.NavActivateId == id) {
-        ImGui::SetActiveID(id, w);
-        ImGui::SetFocusID(id, w);
-        ImGui::FocusWindow(w);
-        g.ActiveIdUsingNavDirMask |= (1 << ImGuiDir_Left) | (1 << ImGuiDir_Right);
+    bool typing = ImGui::TempInputIsActive(id);
+    if (!typing) {
+        const bool clicked = hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left, ImGuiInputFlags_None, id);
+        const bool activate = clicked || g.NavActivateId == id;
+        if (activate && clicked) ImGui::SetKeyOwner(ImGuiKey_MouseLeft, id);
+        if (activate && ((clicked && g.IO.KeyCtrl) || (!clicked && (g.NavActivateFlags & ImGuiActivateFlags_PreferInput)))) {
+            typing = true;
+        } else if (activate) {
+            ImGui::SetActiveID(id, w);
+            ImGui::SetFocusID(id, w);
+            ImGui::FocusWindow(w);
+            g.ActiveIdUsingNavDirMask |= (1 << ImGuiDir_Left) | (1 << ImGuiDir_Right);
+        }
     }
-    const f32 thumb_r = roundf(ui_px(18.0f) * 0.5f);
-    ImGui::PushStyleVar(ImGuiStyleVar_GrabMinSize, thumb_r * 2.0f);     // the value maps onto the thumb's travel
+    if (typing) {
+        const bool changed = ImGui::TempInputScalar(bb, id, id_str, ImGuiDataType_Float, v, "%.1f", &v_min, &v_max);
+        field_border(w->DrawList, bb, false, true);
+        return changed;
+    }
+
+    const f32 knob_r = ui_px(6.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_GrabMinSize, knob_r * 2.0f);     // the value maps onto the knob's travel
     ImRect grab;
     const bool changed = ImGui::SliderBehavior(bb, id, ImGuiDataType_Float, v, &v_min, &v_max, "%.1f", ImGuiSliderFlags_AlwaysClamp, &grab);
     ImGui::PopStyleVar();
     if (changed) ImGui::MarkItemEdited(id);
 
+    // A 2 px track (accent up to the knob) and a small round knob.
     ImDrawList* dl = w->DrawList;
-    const f32 cy = floorf(bb.GetCenter().y) + 0.5f, tr = ui_px(2.0f);
-    const f32 x0 = bb.Min.x + thumb_r, x1 = bb.Max.x - thumb_r;
+    const f32 cy = roundf(bb.GetCenter().y), th = ui_px(1.0f);
+    const f32 x0 = bb.Min.x + knob_r, x1 = bb.Max.x - knob_r;
     const f32 cx = grab.Max.x > grab.Min.x ? roundf(grab.GetCenter().x) : x0;
     const bool active = g.ActiveId == id;
-    dl->AddRectFilled(ImVec2(x0, cy - tr), ImVec2(x1, cy + tr), ui_col(g_pal.border_strong), tr);
-    dl->AddRectFilled(ImVec2(x0, cy - tr), ImVec2(cx, cy + tr), ui_col(g_pal.accent), tr);
-    dl->AddCircleFilled(ImVec2(cx, cy), thumb_r, ui_col(theme_is_dark() ? theme_mix(g_pal.field, g_pal.text, 0.12f) : g_pal.field));
-    dl->AddCircle(ImVec2(cx, cy), thumb_r - 0.5f, ui_col(g_pal.border), 0, 1.0f);
-    dl->AddCircleFilled(ImVec2(cx, cy), thumb_r * (active ? 0.40f : hovered ? 0.58f : 0.50f), ui_col(accent_state(hovered, active)));
+    dl->AddRectFilled(ImVec2(x0, cy - th), ImVec2(x1, cy + th), ui_col(g_pal.border_strong), th);
+    dl->AddRectFilled(ImVec2(x0, cy - th), ImVec2(cx, cy + th), ui_col(g_pal.accent), th);
+    dl->AddCircleFilled(ImVec2(cx, cy), knob_r + (hovered || active ? ui_px(1.0f) : 0.0f), ui_col(accent_state(hovered, active)));
     ImGui::RenderNavCursor(bb, id);
     return changed;
 }
@@ -396,9 +380,9 @@ bool ui_item(const char* label, bool selected, const char* hint, bool keep_open)
     ImDrawList* dl = w->DrawList;
     const f32 inset = ui_px(1.0f);
     const ImVec2 h0(bb.Min.x, bb.Min.y + inset), h1(bb.Max.x, bb.Max.y - inset);
-    if (hovered || selected) dl->AddRectFilled(h0, h1, ui_col(held || (hovered && selected) ? g_pal.press : g_pal.hover), ImGui::GetStyle().MenuItemRounding);
+    if (hovered || held) dl->AddRectFilled(h0, h1, ui_col(held ? g_pal.press : g_pal.hover), ImGui::GetStyle().MenuItemRounding);
     if (selected) {
-        const f32 bw = ui_px(3.0f), bh = roundf(h * 0.42f), by = roundf(bb.GetCenter().y - bh * 0.5f);
+        const f32 bw = ui_px(2.0f), bh = roundf(h * 0.42f), by = roundf(bb.GetCenter().y - bh * 0.5f);
         dl->AddRectFilled(ImVec2(h0.x, by), ImVec2(h0.x + bw, by + bh), ui_col(g_pal.accent), bw * 0.5f);
     }
     ImGui::RenderNavCursor(bb, id, ImGuiNavRenderCursorFlags_Compact);
@@ -426,8 +410,8 @@ void ui_separator() {
 
 void ui_section(const char* title) {
     ImGuiWindow* w = ImGui::GetCurrentWindow();
-    if (w->DC.CursorPos.y > w->DC.CursorStartPos.y + ui_px(6.0f)) ImGui::Dummy(ImVec2(0.0f, ui_px(10.0f)));     // not first
-    ImGui::PushFont(g_fonts.semibold, ui_font_size(13.0f));
+    if (w->DC.CursorPos.y > w->DC.CursorStartPos.y + ui_px(6.0f)) ImGui::Dummy(ImVec2(0.0f, ui_px(8.0f)));      // not first
+    ImGui::PushFont(nullptr, ui_font_size(12.0f));
     ImGui::PushStyleColor(ImGuiCol_Text, g_pal.text_dim);
     ImGui::TextUnformatted(title);
     ImGui::PopStyleColor();
@@ -444,25 +428,25 @@ bool ui_nav_item(const char* label, bool selected) {
     ImGuiWindow* w = ImGui::GetCurrentWindow();
     if (w->SkipItems) return false;
     const ImGuiID id = w->GetID(label);
-    const f32 h = ui_px(34.0f);
+    const f32 h = ui_px(30.0f);
     const ImVec2 pos = w->DC.CursorPos;
     const ImRect bb(pos, ImVec2(pos.x + ImGui::GetContentRegionAvail().x, pos.y + h));
-    ImGui::PushStyleVarY(ImGuiStyleVar_ItemSpacing, ui_px(2.0f));
+    ImGui::PushStyleVarY(ImGuiStyleVar_ItemSpacing, 0.0f);
     ImGui::ItemSize(bb.GetSize(), 0.0f);
     ImGui::PopStyleVar();
     if (!ImGui::ItemAdd(bb, id)) return false;
     bool hovered, held;
     const bool pressed = ImGui::ButtonBehavior(bb, id, &hovered, &held);
     ImDrawList* dl = w->DrawList;
-    const f32 r = ImGui::GetStyle().FrameRounding;
-    if (selected || hovered) dl->AddRectFilled(bb.Min, bb.Max, ui_col(selected || held ? g_pal.press : g_pal.hover), r);
-    if (selected) {
-        const f32 bw = ui_px(3.0f), bh = ui_px(16.0f), by = roundf(bb.GetCenter().y - bh * 0.5f);
+    if (selected) {     // no fill: a thin accent bar and the primary text color
+        const f32 bw = ui_px(2.0f), bh = ui_px(14.0f), by = roundf(bb.GetCenter().y - bh * 0.5f);
         dl->AddRectFilled(ImVec2(bb.Min.x, by), ImVec2(bb.Min.x + bw, by + bh), ui_col(g_pal.accent), bw * 0.5f);
     }
     ImGui::RenderNavCursor(bb, id);
     const f32 ty = roundf(bb.GetCenter().y - ImGui::GetTextLineHeight() * 0.5f);
+    ImGui::PushStyleColor(ImGuiCol_Text, selected || hovered || held ? g_pal.text : g_pal.text_dim);
     ImGui::RenderText(ImVec2(bb.Min.x + ui_px(14.0f), ty), label);
+    ImGui::PopStyleColor();
     return pressed;
 }
 
@@ -502,15 +486,14 @@ bool ui_begin_menu(const char* id, ImGuiWindowFlags flags) {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(ui_px(5.0f), ui_px(5.0f)));
     const bool open = ImGui::BeginPopup(id, flags);
     ImGui::PopStyleVar();
-    if (open) ui_window_shadow();
     return open;
 }
 
 bool ui_dialog_header(const char* title, f32 width) {
-    const f32 btn = ui_px(30.0f);
+    const f32 btn = ui_px(28.0f);
     const ImVec2 p0 = ImGui::GetCursorPos();
     const f32 avail = width > 0.0f ? width : ImGui::GetContentRegionAvail().x;
-    ImGui::PushFont(g_fonts.semibold, ui_font_size(18.0f));
+    ImGui::PushFont(g_fonts.semibold, ui_font_size(16.0f));
     ImGui::SetCursorPosY(p0.y + roundf((btn - ImGui::GetTextLineHeight()) * 0.5f));
     ImGui::TextUnformatted(title);
     ImGui::PopFont();

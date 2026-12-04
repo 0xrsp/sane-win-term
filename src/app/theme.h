@@ -15,14 +15,14 @@ extern ThemeFonts g_fonts;
 struct Palette {
     ImVec4 page;            // title row, main window background
     ImVec4 surface;         // popups, menus, settings, dialogs
-    ImVec4 field;           // inputs, combos, secondary buttons
-    ImVec4 border;          // 1 px hairlines: window / popup / field outlines, separators
-    ImVec4 border_strong;   // unchecked checkbox / radio outlines, hovered fields
-    ImVec4 hover, press;    // translucent overlays for hovered / pressed (and selected) items, any background
+    ImVec4 field;           // inputs, combos
+    ImVec4 border;          // 1 px hairlines: window / popup / field / button outlines, separators
+    ImVec4 border_strong;   // checkbox / radio outlines, hovered fields and buttons
+    ImVec4 hover, press;    // translucent overlays for hovered / pressed items, any background
     ImVec4 text, text_dim;  // primary / secondary text
+    ImVec4 row_border, row_text_dim;    // the title row's hairlines / secondary text (a step brighter)
     ImVec4 accent, on_accent;
     ImVec4 error, warn, ok; // error also marks admin tabs
-    ImVec4 shadow;          // popup / dialog shadow color (alpha = strength)
 };
 extern Palette g_pal;
 

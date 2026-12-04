@@ -1,6 +1,6 @@
 // UI theme (DESIGN.md §8): Follow Windows / Light / Dark — flat neutral grays, one blue accent, 1 px hairlines,
-// 6 px control / 8 px popup rounding — + the fonts (Inter embedded, Segoe UI Semibold for headings, Cascadia Mono /
-// Consolas with merged fallbacks).
+// 4 px control / 6 px popup rounding, no shadows — + the fonts (Inter embedded, Segoe UI Semibold for headings,
+// Cascadia Mono / Consolas with merged fallbacks).
 #include "app/theme.h"
 #include <windows.h>
 #include <math.h>
@@ -27,14 +27,14 @@ static ImVec4 alpha(ImVec4 c, f32 a) { return ImVec4(c.x, c.y, c.z, a); }
 namespace {
 struct ThemeDef {
     bool dark;
-    u32 page, surface, field, border, border_strong, text, dim, accent, error, warn, ok;
-    f32 hover, press, shadow;     // overlay / shadow alphas
+    u32 page, surface, field, border, border_strong, text, dim, row_border, row_dim, accent, error, warn, ok;
+    f32 hover, press;     // overlay alphas
 };
 }  // namespace
 
 static const ThemeDef THEMES[] = {
-    { false, 0xF3F3F3, 0xFFFFFF, 0xFDFDFD, 0xDEDEDE, 0x9A9A9A, 0x1A1A1A, 0x6B6B6B, 0x0A64D8, 0xC42B1C, 0x9D5D00, 0x0F7B0F, 0.055f, 0.09f, 0.10f },
-    { true, 0x1B1B1B, 0x242424, 0x2C2C2C, 0x383838, 0x8A8A8A, 0xE8E8E8, 0x9B9B9B, 0x4A90E2, 0xF07A74, 0xE5B33E, 0x6CCB5F, 0.065f, 0.10f, 0.32f },
+    { false, 0xF3F3F3, 0xFFFFFF, 0xF7F7F7, 0xE5E5E5, 0xBDBDBD, 0x1A1A1A, 0x737373, 0xDEDEDE, 0x6B6B6B, 0x0A64D8, 0xC42B1C, 0x9D5D00, 0x0F7B0F, 0.055f, 0.09f },
+    { true, 0x1B1B1B, 0x181818, 0x202020, 0x2E2E2E, 0x4C4C4C, 0xE6E6E6, 0x8A8A8A, 0x383838, 0x9B9B9B, 0x4A90E2, 0xF07A74, 0xE5B33E, 0x6CCB5F, 0.065f, 0.10f },
 };
 enum : u32 { ROW_LIGHT, ROW_DARK };
 
@@ -47,6 +47,8 @@ static Palette make_palette(const ThemeDef* d) {
     p.border_strong = rgb(d->border_strong);
     p.text = rgb(d->text);
     p.text_dim = rgb(d->dim);
+    p.row_border = rgb(d->row_border);
+    p.row_text_dim = rgb(d->row_dim);
     p.hover = alpha(p.text, d->hover);
     p.press = alpha(p.text, d->press);
     p.accent = rgb(d->accent);
@@ -54,7 +56,6 @@ static Palette make_palette(const ThemeDef* d) {
     p.error = rgb(d->error);
     p.warn = rgb(d->warn);
     p.ok = rgb(d->ok);
-    p.shadow = ImVec4(0, 0, 0, d->shadow);
     return p;
 }
 
@@ -237,15 +238,15 @@ void theme_apply_style(f32 scale) {
     s.ScrollbarSize = 10;
     s.ScrollbarPadding = 2;
     s.GrabMinSize = 10;
-    s.WindowRounding = 8;
-    s.ChildRounding = 6;
-    s.FrameRounding = 6;
-    s.PopupRounding = 8;
+    s.WindowRounding = 6;
+    s.ChildRounding = 4;
+    s.FrameRounding = 4;
+    s.PopupRounding = 6;
     s.ScrollbarRounding = 8;
-    s.GrabRounding = 6;
-    s.TabRounding = 6;
-    s.MenuItemRounding = 5;
-    s.SelectableRounding = 5;
+    s.GrabRounding = 4;
+    s.TabRounding = 4;
+    s.MenuItemRounding = 4;
+    s.SelectableRounding = 4;
     s.WindowBorderSize = 1;
     s.ChildBorderSize = 1;
     s.PopupBorderSize = 1;
@@ -283,9 +284,9 @@ void theme_apply_style(f32 scale) {
     c[ImGuiCol_CheckMark] = p.accent;
     c[ImGuiCol_SliderGrab] = p.accent;
     c[ImGuiCol_SliderGrabActive] = p.accent;
-    c[ImGuiCol_Button] = p.field;                       // secondary buttons: field fill + 1 px border
-    c[ImGuiCol_ButtonHovered] = theme_mix(p.field, p.text, dark ? 0.06f : 0.04f);
-    c[ImGuiCol_ButtonActive] = theme_mix(p.field, p.text, dark ? 0.10f : 0.08f);
+    c[ImGuiCol_Button] = none;                          // secondary buttons: no fill, 1 px border, overlay on hover
+    c[ImGuiCol_ButtonHovered] = p.hover;
+    c[ImGuiCol_ButtonActive] = p.press;
     c[ImGuiCol_Header] = p.hover;
     c[ImGuiCol_HeaderHovered] = p.hover;
     c[ImGuiCol_HeaderActive] = p.press;

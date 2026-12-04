@@ -188,12 +188,10 @@ void newtab_dialog_draw() {
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.3f), ImGuiCond_Appearing,
                             ImVec2(0.5f, 0.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(ui_px(20.0f), ui_px(16.0f)));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, ui_px(10.0f));
     const bool shown = ImGui::BeginPopupModal(DIALOG_ID, nullptr,
                                               ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoTitleBar);
-    ImGui::PopStyleVar(2);
+    ImGui::PopStyleVar();
     if (!shown) return;
-    ui_window_shadow();
     const f32 fs = ImGui::GetFontSize();
     const f32 field_w = floorf(fs * 28.0f);
     if (s_dlg.profile >= g_profiles.count) s_dlg.profile = 0;

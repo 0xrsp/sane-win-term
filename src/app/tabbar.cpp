@@ -55,6 +55,8 @@ struct TabSlot {
     bool hovered, show_close, close_hovered, close_held;
 };
 
+constexpr f32 ROW_ROUNDING = 6.0f;     // hover fills in the row (px at 100 %); the panels' controls are 4 px
+
 // Strip metrics at the current DPI / font.
 struct StripMetrics {
     f32 row_h, top, cy;         // row height, tab top, text center line
@@ -226,7 +228,6 @@ static void rename_popup() {
     const bool open = ImGui::BeginPopup("##rename");
     ImGui::PopStyleVar();
     if (!open) return;
-    ui_window_shadow();
     Tab* t = tabs_find(s_bar.rename_id);
     if (!t) {
         ImGui::CloseCurrentPopup();
@@ -340,7 +341,7 @@ static ImVec4 rgb4(u32 c) { return ImVec4(((c >> 16) & 0xFF) / 255.0f, ((c >> 8)
 static void draw_tabs(ImDrawList* dl, const StripMetrics& m, u32 n, const Tab* active, bool dim_all) {
     const ColorScheme* sc = scheme_find(g_config.scheme);
     const ImVec4 term_bg = rgb4(sc->bg), term_fg = rgb4(sc->fg);
-    const f32 y1 = m.row_h, r = ImGui::GetStyle().FrameRounding;
+    const f32 y1 = m.row_h, r = ui_px(ROW_ROUNDING);
     // Hover fills, separators (between two quiet tabs), then the active tab over its neighbors' edges.
     i32 active_i = -1;
     for (u32 i = 0; i < n; ++i) {
@@ -354,7 +355,7 @@ static void draw_tabs(ImDrawList* dl, const StripMetrics& m, u32 n, const Tab* a
             const TabSlot& nx = s_slots[i + 1];
             const bool quiet = !is_active && !s.hovered && nx.tab != active && !nx.hovered;
             const f32 h = ui_px(7.0f);
-            if (quiet) dl->AddRectFilled(ImVec2(s.x1, m.cy - h), ImVec2(s.x1 + 1.0f, m.cy + h), ui_col(g_pal.border));
+            if (quiet) dl->AddRectFilled(ImVec2(s.x1, m.cy - h), ImVec2(s.x1 + 1.0f, m.cy + h), ui_col(g_pal.row_border));
         }
     }
     if (active_i >= 0) {
@@ -374,7 +375,7 @@ static void draw_tabs(ImDrawList* dl, const StripMetrics& m, u32 n, const Tab* a
             bg = term_bg;
             if (dead || dim_all) fg = theme_mix(fg, bg, 0.4f);
         } else {
-            fg = s.hovered && !dim_all ? g_pal.text : g_pal.text_dim;
+            fg = s.hovered && !dim_all ? g_pal.text : g_pal.row_text_dim;
             bg = g_pal.page;
             if (dead) fg = theme_mix(fg, bg, 0.35f);
         }
@@ -420,7 +421,7 @@ static bool caption_style_button(const char* id, UiIcon icon, ImVec2 pos, ImVec2
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
     if (ImGui::IsItemHovered() || ImGui::IsItemActive()) dl->AddRectFilled(a, b, ui_col(ImGui::IsItemActive() ? g_pal.press : g_pal.hover));
-    ui_icon(dl, icon, ImVec2((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f), icon_size, ui_col(dim ? g_pal.text_dim : g_pal.text));
+    ui_icon(dl, icon, ImVec2((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f), icon_size, ui_col(dim ? g_pal.row_text_dim : g_pal.text));
     return pressed;
 }
 
@@ -515,7 +516,8 @@ void tabbar_draw() {
 
     // Overflow chevrons, then "+" (right after the tabs, or at the right end of the strip once they overflow).
     const f32 btn_h = m.row_h - m.top - ui_px(4.0f), btn_y = roundf(m.cy - btn_h * 0.5f);
-    if (dim_all) ImGui::PushStyleColor(ImGuiCol_Text, g_pal.text_dim);
+    if (dim_all) ImGui::PushStyleColor(ImGuiCol_Text, g_pal.row_text_dim);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, ui_px(ROW_ROUNDING));     // hover fills as rounded as the tabs'
     f32 x = overflow ? view_x1 : strip_x0 + total;
     if (overflow) {
         ImGui::SetCursorScreenPos(ImVec2(x, btn_y));
@@ -530,6 +532,7 @@ void tabbar_draw() {
     }
     ImGui::SetCursorScreenPos(ImVec2(x + plus_gap, roundf(m.cy - plus_w * 0.5f)));
     if (ui_icon_button("##new_tab", UI_ICON_PLUS, ImVec2(plus_w, plus_w), ui_px(11.0f))) s_bar.open_menu = true;
+    ImGui::PopStyleVar();
     if (dim_all) ImGui::PopStyleColor();
     const ImVec2 plus_min = ImGui::GetItemRectMin(), plus_max = ImGui::GetItemRectMax();
     s_bar.menu_anchor = ImVec2(plus_max.x, m.row_h + ui_px(2.0f));
@@ -577,10 +580,7 @@ void tabbar_draw_overlays() {
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_AlwaysAutoResize |
                                    ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoSavedSettings;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(ui_px(14.0f), ui_px(10.0f)));
-    if (ImGui::Begin("##toast", nullptr, flags)) {
-        ui_window_shadow();
-        ImGui::TextUnformatted(s_bar.toast);
-    }
+    if (ImGui::Begin("##toast", nullptr, flags)) ImGui::TextUnformatted(s_bar.toast);
     ImGui::End();
     ImGui::PopStyleVar();
 }

@@ -233,7 +233,7 @@ void titlebar_draw(ImDrawList* dl) {
         const HitRect r = button_rect(l, i);
         const LRESULT which = BUTTON_HITS[i];
         const bool hovered = s_tb.hover == which, pressed = hovered && s_tb.pressed == which;
-        ImVec4 fg = active ? g_pal.text : g_pal.text_dim;
+        ImVec4 fg = active ? g_pal.text : g_pal.row_text_dim;
         if (hovered && which == HTCLOSE) {
             dl->AddRectFilled(ImVec2(r.x0, r.y0), ImVec2(r.x1, r.y1), u32_color(pressed ? theme_mix(close_bg, g_pal.page, 0.15f) : close_bg));
             fg = ImVec4(1, 1, 1, 1);
@@ -243,7 +243,7 @@ void titlebar_draw(ImDrawList* dl) {
         draw_glyph(dl, r, which, maximized, u32_color(fg));
     }
     // The top edge of the window is client area now: a 1 px border line (Windows 11 also draws its own over it).
-    if (!maximized) dl->AddRectFilled(ImVec2(0.0f, 0.0f), ImVec2(l.width, 1.0f), u32_color(g_pal.border));
+    if (!maximized) dl->AddRectFilled(ImVec2(0.0f, 0.0f), ImVec2(l.width, 1.0f), u32_color(g_pal.row_border));
 }
 
 void titlebar_end_frame(const ImGuiWindow* main) {
