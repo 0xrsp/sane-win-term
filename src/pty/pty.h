@@ -37,6 +37,7 @@ void pty_resize(Pty* p, u32 cols, u32 rows);
 
 // Ends the session: terminates the child if it still runs (its process tree via the pseudo console), waits for the
 // callbacks to finish, frees everything. Safe to call from any thread except inside this Pty's own callbacks.
+// If on_exit hasn't run yet it runs during pty_close (on an internal thread; don't hold a lock it needs).
 void pty_close(Pty* p);
 
 // Process id of the child (0 while an elevated spawn is pending or after it failed).
