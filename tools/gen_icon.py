@@ -1,7 +1,9 @@
 """Generates the sane-term app icon from the pixel-art grids below (single source of truth).
 
-Writes assets/icon.svg (32x32 grid), assets/icon-256.png and src/app/sane-term.ico (16..256 px, PNG entries).
-Every size is a nearest-neighbor integer scale of the largest grid that divides it.
+One design: a dark terminal tile with a chunky S and a cursor block. GRID_16 is the master (svg, 16/32/48/64/128/256);
+GRID_20 is the same drawing for 125 % DPI (20/40). Each size is a nearest-neighbor integer scale of the largest grid
+that divides it; 24 (150 %) is the 20 grid centered with a transparent margin, so no size is ever resampled.
+Writes assets/icon.svg, assets/icon-256.png and src/app/sane-term.ico (PNG entries).
 Run from anywhere with `python -I tools/gen_icon.py`; `--preview <dir>` also writes inspection images.
 Stdlib only.
 """
@@ -13,120 +15,56 @@ import zlib
 
 # char -> RGBA
 PALETTE = {
-    '.': (0, 0, 0, 0),          # transparent
-    'B': (0x4A, 0x90, 0xE2, 255),  # window frame / title bar
-    'h': (0x7D, 0xB4, 0xF0, 255),  # title bar highlight (32 grid)
-    'w': (0xE8, 0xF1, 0xFC, 255),  # title bar dots
-    'D': (0x16, 0x1B, 0x24, 255),  # screen
-    'W': (0xF4, 0xF7, 0xFB, 255),  # letter S
-    'G': (0x5B, 0xD6, 0x8A, 255),  # prompt chevron
+    '.': (0, 0, 0, 0),             # transparent
+    'o': (0x4A, 0x4A, 0x4A, 255),  # tile edge (keeps the tile visible on a dark taskbar)
+    'k': (0x16, 0x16, 0x16, 255),  # tile
+    'S': (0xF2, 0xF2, 0xF2, 255),  # letter S
+    'c': (0x4E, 0xC9, 0x7A, 255),  # cursor
 }
 
 GRID_16 = [
-    ".BBBBBBBBBBBBBB.",
-    "BBwBwBwBBBBBBBBB",
-    "BBBBBBBBBBBBBBBB",
-    "BDDDDDDDDDDDDDDB",
-    "BDDDDDDDDDDDDDDB",
-    "BDDDDDDDWWWWDDDB",
-    "BDDGDDDWWWWWWDDB",
-    "BDDDGDDWWDDDDDDB",
-    "BDDDDGDWWWWWDDDB",
-    "BDDDGDDDWWWWWDDB",
-    "BDDGDDDDDDDWWDDB",
-    "BDDDDDDWWWWWWDDB",
-    "BDDDDDDDWWWWDDDB",
-    "BDDDDDDDDDDDDDDB",
-    "BDDDDDDDDDDDDDDB",
-    ".BBBBBBBBBBBBBB.",
+    ".oooooooooooooo.",
+    "okkkkkkkkkkkkkko",
+    "okkkkkkkkkkkkkko",
+    "okkkSSSSSkkkkkko",
+    "okkSSSSSSkkkkkko",
+    "okkSSkkkkkkkkkko",
+    "okkSSkkkkkkkkkko",
+    "okkSSSSSkkkkkkko",
+    "okkkSSSSSkkkkkko",
+    "okkkkkkSSkkkkkko",
+    "okkkkkkSSkkkkkko",
+    "okkSSSSSSkccckko",
+    "okkSSSSSkkccckko",
+    "okkkkkkkkkkkkkko",
+    "okkkkkkkkkkkkkko",
+    ".oooooooooooooo.",
 ]
 
 GRID_20 = [
-    ".BBBBBBBBBBBBBBBBBB.",
-    "BBwBwBwBBBBBBBBBBBBB",
-    "BBBBBBBBBBBBBBBBBBBB",
-    "BDDDDDDDDDDDDDDDDDDB",
-    "BDDDDDDDDDDDDDDDDDDB",
-    "BDDDDDDDDDDDDDDDDDDB",
-    "BDDDDDDDDDWWWWWDDDDB",
-    "BDDDDDDDDWWWWWWWDDDB",
-    "BDDDGDDDDWWDDDWWDDDB",
-    "BDDDDGDDDWWDDDDDDDDB",
-    "BDDDDDGDDWWWWWWDDDDB",
-    "BDDDDGDDDDWWWWWWDDDB",
-    "BDDDGDDDDDDDDDWWDDDB",
-    "BDDDDDDDDWWDDDWWDDDB",
-    "BDDDDDDDDWWWWWWWDDDB",
-    "BDDDDDDDDDWWWWWDDDDB",
-    "BDDDDDDDDDDDDDDDDDDB",
-    "BDDDDDDDDDDDDDDDDDDB",
-    "BDDDDDDDDDDDDDDDDDDB",
-    ".BBBBBBBBBBBBBBBBBB.",
+    ".oooooooooooooooooo.",
+    "okkkkkkkkkkkkkkkkkko",
+    "okkkkkkkkkkkkkkkkkko",
+    "okkkkkkkkkkkkkkkkkko",
+    "okkkkSSSSSSSkkkkkkko",
+    "okkkSSSSSSSSkkkkkkko",
+    "okkkSSkkkkkkkkkkkkko",
+    "okkkSSkkkkkkkkkkkkko",
+    "okkkSSkkkkkkkkkkkkko",
+    "okkkSSSSSSSkkkkkkkko",
+    "okkkkSSSSSSSkkkkkkko",
+    "okkkkkkkkkSSkkkkkkko",
+    "okkkkkkkkkSSkkkkkkko",
+    "okkkkkkkkkSSkkkkkkko",
+    "okkkSSSSSSSSkccckkko",
+    "okkkSSSSSSSkkccckkko",
+    "okkkkkkkkkkkkkkkkkko",
+    "okkkkkkkkkkkkkkkkkko",
+    "okkkkkkkkkkkkkkkkkko",
+    ".oooooooooooooooooo.",
 ]
 
-GRID_24 = [
-    ".BBBBBBBBBBBBBBBBBBBBBB.",
-    "BBwwBwwBwwBBBBBBBBBBBBBB",
-    "BBwwBwwBwwBBBBBBBBBBBBBB",
-    "BBBBBBBBBBBBBBBBBBBBBBBB",
-    "BDDDDDDDDDDDDDDDDDDDDDDB",
-    "BDDDDDDDDDDDDDDDDDDDDDDB",
-    "BDDDDDDDDDDDDDDDDDDDDDDB",
-    "BDDDDDDDDDDDWWWWWWDDDDDB",
-    "BDDDDDDDDDDWWWWWWWWDDDDB",
-    "BDDDDDDDDDDWWDDDDWWDDDDB",
-    "BDDDDGGDDDDWWDDDDDDDDDDB",
-    "BDDDDDGGDDDWWDDDDDDDDDDB",
-    "BDDDDDDGGDDWWWWWWWDDDDDB",
-    "BDDDDDGGDDDDWWWWWWWDDDDB",
-    "BDDDDGGDDDDDDDDDDWWDDDDB",
-    "BDDDDDDDDDDDDDDDDWWDDDDB",
-    "BDDDDDDDDDDWWDDDDWWDDDDB",
-    "BDDDDDDDDDDWWWWWWWWDDDDB",
-    "BDDDDDDDDDDDWWWWWWDDDDDB",
-    "BDDDDDDDDDDDDDDDDDDDDDDB",
-    "BDDDDDDDDDDDDDDDDDDDDDDB",
-    "BDDDDDDDDDDDDDDDDDDDDDDB",
-    "BDDDDDDDDDDDDDDDDDDDDDDB",
-    ".BBBBBBBBBBBBBBBBBBBBBB.",
-]
-
-GRID_32 = [
-    "..hhhhhhhhhhhhhhhhhhhhhhhhhhhh..",
-    ".BBBBBBBBBBBBBBBBBBBBBBBBBBBBBB.",
-    "BBBwwBwwBwwBBBBBBBBBBBBBBBBBBBBB",
-    "BBBwwBwwBwwBBBBBBBBBBBBBBBBBBBBB",
-    "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
-    "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
-    "BDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDB",
-    "BDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDB",
-    "BDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDB",
-    "BDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDB",
-    "BDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDB",
-    "BDDDDDDDDDDDDDDDDDWWWWWWWDDDDDDB",
-    "BDDDDDDDDDDDDDDDDWWWWWWWWWDDDDDB",
-    "BDDDDDDDDDDDDDDDWWWWWWWWWWWDDDDB",
-    "BDDDDDGGGDDDDDDDWWWDDDDDWWWDDDDB",
-    "BDDDDDDGGGDDDDDDWWWDDDDDDDDDDDDB",
-    "BDDDDDDDGGGDDDDDWWWWDDDDDDDDDDDB",
-    "BDDDDDDDDGGGDDDDWWWWWWWWWDDDDDDB",
-    "BDDDDDDDDDGGGDDDDWWWWWWWWWDDDDDB",
-    "BDDDDDDDDGGGDDDDDDWWWWWWWWWDDDDB",
-    "BDDDDDDDGGGDDDDDDDDDDDDWWWWDDDDB",
-    "BDDDDDDGGGDDDDDDDDDDDDDDWWWDDDDB",
-    "BDDDDDGGGDDDDDDDWWWDDDDDWWWDDDDB",
-    "BDDDDDDDDDDDDDDDWWWWWWWWWWWDDDDB",
-    "BDDDDDDDDDDDDDDDDWWWWWWWWWDDDDDB",
-    "BDDDDDDDDDDDDDDDDDWWWWWWWDDDDDDB",
-    "BDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDB",
-    "BDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDB",
-    "BDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDB",
-    "BDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDB",
-    ".BDDDDDDDDDDDDDDDDDDDDDDDDDDDDB.",
-    "..BBBBBBBBBBBBBBBBBBBBBBBBBBBB..",
-]
-
-GRIDS = {16: GRID_16, 20: GRID_20, 24: GRID_24, 32: GRID_32}
+GRIDS = {16: GRID_16, 20: GRID_20}
 # Small / big icon sizes at 100, 125, 150, 200 % DPI (16/32, 20/40, 24/48, 32/64), plus Explorer's large views.
 ICO_SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
 
@@ -144,9 +82,13 @@ def check_grids():
 
 def render(size):
     """size x size image as a list of rows of RGBA tuples."""
-    n = max(g for g in GRIDS if size % g == 0)
+    fits = [g for g in GRIDS if size % g == 0]
+    n = max(fits) if fits else max(g for g in GRIDS if g <= size)
     k = size // n
-    return [[PALETTE[GRIDS[n][y // k][x // k]] for x in range(size)] for y in range(size)]
+    m = (size - n * k) // 2  # transparent margin when no grid divides the size
+    clear = PALETTE['.']
+    return [[PALETTE[GRIDS[n][(y - m) // k][(x - m) // k]] if m <= x < m + n * k and m <= y < m + n * k else clear
+             for x in range(size)] for y in range(size)]
 
 
 def png_bytes(img):
@@ -171,11 +113,11 @@ def ico_bytes(sizes):
 
 
 def svg_text():
-    n = max(GRIDS)
-    grid = GRIDS[n]
-    lines = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {n} {n}" width="{n * 8}" height="{n * 8}" '
+    """The master grid as horizontal runs of one color."""
+    n = 16
+    lines = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {n} {n}" width="{n * 16}" height="{n * 16}" '
              'shape-rendering="crispEdges">']
-    for y, row in enumerate(grid):
+    for y, row in enumerate(GRIDS[n]):
         x = 0
         while x < n:
             c = row[x]
@@ -198,6 +140,11 @@ def write(rel, data):
     print(f'wrote {rel} ({len(data)} bytes)')
 
 
+def over(px, bg):
+    r, g, b, a = px
+    return tuple((c * a + d * (255 - a)) // 255 for c, d in zip((r, g, b), bg)) + (255,)
+
+
 def composite(img, bg, margin, zoom):
     """img over a solid background with a margin, nearest-neighbor zoomed."""
     n = len(img)
@@ -205,11 +152,9 @@ def composite(img, bg, margin, zoom):
     for y in range(n + 2 * margin):
         row = []
         for x in range(n + 2 * margin):
-            px = bg
-            if margin <= x < n + margin and margin <= y < n + margin:
-                r, g, b, a = img[y - margin][x - margin]
-                px = tuple((c * a + d * (255 - a)) // 255 for c, d in zip((r, g, b), bg))
-            row.extend([px + (255,)] * zoom)
+            inside = margin <= x < n + margin and margin <= y < n + margin
+            px = over(img[y - margin][x - margin], bg) if inside else bg + (255,)
+            row.extend([px] * zoom)
         out.extend([row] * zoom)
     return out
 
@@ -221,25 +166,25 @@ def write_previews(folder):
         for s in (16, 20, 24, 32, 40, 48, 256):
             with open(os.path.join(folder, f'{s}-{name}.png'), 'wb') as f:
                 f.write(png_bytes(composite(render(s), bg, 8, 1)))
-        for s in (16, 20, 24, 32):
+        for s in GRIDS:
             with open(os.path.join(folder, f'{s}-{name}-x8.png'), 'wb') as f:
-                f.write(png_bytes(composite(render(s), bg, 2, 256 // s)))
+                f.write(png_bytes(composite(render(s), bg, 2, 8)))
     # Contact sheet: actual sizes side by side on dark and light, zoomed x3 for viewing.
     sizes = (16, 20, 24, 32, 40, 48)
     pad = 8
     w = sum(sizes) + pad * (len(sizes) + 1)
-    h = (max(sizes) + 2 * pad) * 2
-    sheet = [[bgs['dark'] + (255,)] * w for _ in range(h // 2)] + [[bgs['light'] + (255,)] * w for _ in range(h // 2)]
-    for band, bg in enumerate(bgs.values()):
+    band_h = max(sizes) + 2 * pad
+    sheet = []
+    for bg in bgs.values():
+        band = [[bg + (255,)] * w for _ in range(band_h)]
         x0 = pad
         for s in sizes:
             img = render(s)
-            y0 = band * (h // 2) + pad
             for y in range(s):
                 for x in range(s):
-                    r, g, b, a = img[y][x]
-                    sheet[y0 + y][x0 + x] = tuple((c * a + d * (255 - a)) // 255 for c, d in zip((r, g, b), bg)) + (255,)
+                    band[pad + y][x0 + x] = over(img[y][x], bg)
             x0 += s + pad
+        sheet.extend(band)
     zoom = 3
     big = []
     for row in sheet:

@@ -19,7 +19,7 @@ build\release\sane-term.exe
 build\release\sane-term-tests.exe
 ```
 
-The icon (`assets/icon.svg`, a pixel-art mini terminal with an S) and `src/app/sane-term.ico` are generated from the
+The icon (`assets/icon.svg`, a pixel-art dark tile with an S and a cursor) and `src/app/sane-term.ico` are generated from the
 pixel grids in `tools/gen_icon.py`; after editing them run `python -I tools/gen_icon.py` and commit the outputs.
 
 ## License
