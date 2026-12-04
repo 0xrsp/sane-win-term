@@ -33,6 +33,10 @@ struct Tab {
     char error[256];                    // UTF-8, TAB_FAILED
 
     TermView view;                      // UI thread only (term_view.h)
+
+    // Added by agent D (UI thread only):
+    u32 shown_state;                    // last state tabs_poll acted on (exit / failure message written once)
+    std::atomic<bool> had_output;       // the child has written something (set by the reader thread)
 };
 
 u32 tabs_count();
@@ -58,3 +62,16 @@ void tab_title(Tab* t, char* out, u32 cap);
 // UI thread, once per frame before drawing: handles exited tabs (close-on-exit policy), title changes.
 void tabs_poll();
 void tabs_close_all();
+
+// Added by agent D:
+i32 tabs_index_of(const Tab* t);        // position in the tab bar, -1 when not a tab
+Tab* tabs_find(u32 id);                 // by Tab.id; null when closed
+// The tab's child can take input (has a pty and hasn't exited / failed).
+bool tab_is_live(const Tab* t);
+
+// Tab bar UI (tabbar.cpp), drawn by main_gui inside its full-window ImGui window. Added by agent D.
+void tabbar_draw();                 // tab strip + "+" / "▾" / "⚙" + tab context menu / rename / new-tab popups
+void tabbar_draw_overlays();        // transient notices (e.g. "Bookmarked …"), bottom right
+void tabbar_open_newtab_menu();     // opens the "▾" popup (dev flag --open menu)
+void tabbar_open_context_menu();    // opens the active tab's context menu (dev flag --open tabmenu)
+void tabbar_notify(const char* text);

@@ -17,6 +17,10 @@ struct Palette {
     ImVec4 outline;
     ImVec4 primary, on_primary; // accent
     ImVec4 error, warn, ok;     // admin tabs use error
+    // Added by agent D:
+    ImVec4 container;           // input frames, raised areas
+    ImVec4 outline_variant;     // decorative lines (separators)
+    ImVec4 primary_container;   // selected rows, subtle accent fills
 };
 extern Palette g_pal;
 
@@ -32,3 +36,7 @@ bool theme_is_dark();
 void theme_bg_rgb(f32 out[3]);          // page color (clear color / title bar)
 void theme_text_rgb(f32 out[3]);        // title bar text
 void theme_help(const char* text);      // tooltip for the item just drawn
+
+// Added by agent D:
+f32 theme_scale();                      // DPI scale last passed to theme_apply_style
+ImVec4 theme_mix(ImVec4 a, ImVec4 b, f32 t);

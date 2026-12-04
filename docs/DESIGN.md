@@ -164,10 +164,11 @@ Env=PYTHONUTF8=1
 
 ## 8. GUI (`src/app`)
 
-- Window: standard caption (DWM dark mode + caption color from the theme), no menu bar. Top row = ImGui tab bar
-  (reorderable, middle-click / × closes, admin tabs tinted with the error color and labeled "Admin"), then `+`
-  (new tab: default shell + dir), `▾` (new-tab menu), `⚙` (settings) on the right. The rest is the active tab's
-  terminal.
+- Window: standard caption (DWM dark mode + caption color from the theme), no menu bar, title
+  `<active tab title> - sane-term` (`Administrator: ` prefix when elevated). Top row = ImGui tab bar (drag to
+  reorder, middle-click / × closes, admin tabs tinted with the error color and labeled "Admin"), then `+` (new tab:
+  default shell + dir) and `▾` (new-tab menu) after the tabs, `⚙` (settings) at the right end. The rest is the
+  active tab's terminal.
 - New-tab menu: one submenu per profile and one per profile "(Admin)"; each submenu lists *Default directory*, the
   bookmarks, *Browse…*. Plus *New tab…* (dialog: shell combo, Admin checkbox, directory combo / text + Browse) and
   *Settings*.
@@ -176,7 +177,9 @@ Env=PYTHONUTF8=1
   `[process exited with code N — Enter: restart, Esc: close]`. Closing the last tab closes the window.
 - Keyboard: while the terminal has focus, `WM_KEYDOWN` / `WM_SYSKEYDOWN` / `WM_CHAR` / `WM_SYSCHAR` go to the app
   hotkey table first (`app/hotkeys.cpp`), then to `term/input.cpp`, never to ImGui. When an ImGui popup / window
-  has focus, keys go to ImGui as usual.
+  has focus, keys go to ImGui as usual. The routing happens in the message loop before `TranslateMessage`, so a key
+  the terminal consumed makes no `WM_CHAR`. AltGr (LeftCtrl + RightAlt) counts as neither Ctrl nor Alt; modifier
+  keys, Alt+F4 and Alt+Space always reach the window. On an exited / failed tab Enter restarts and Esc closes.
 - Hotkeys: Ctrl+Shift+T new tab, Ctrl+Shift+N New tab dialog, Ctrl+Shift+W close tab, Ctrl+Shift+D duplicate,
   Ctrl+Tab / Ctrl+Shift+Tab next / previous, Ctrl+Alt+1..9 go to tab, Ctrl+C copy (when a selection exists, else
   ^C to the shell), Ctrl+V / Shift+Insert / Ctrl+Shift+V paste, Ctrl+Shift+C copy, Shift+PgUp / PgDn scroll,
@@ -187,10 +190,12 @@ Env=PYTHONUTF8=1
 - Render: ImGui draw list per visible row — background runs merged, glyphs placed per cell at `col × cell_w`
   (fallback glyphs never shift the grid), bold = bright color + 1 px faux-bold, underline / strike as lines, cursor
   block / bar / underline (blinking, hollow when unfocused), selection overlay. Cell size from the mono font at the
-  current size, snapped to whole pixels. Fallback fonts merged lazily: Segoe UI Symbol, Segoe UI Emoji
+  current size, snapped to whole pixels. Fallback fonts merged into the mono and UI fonts (files memory-mapped,
+  glyphs baked on first use): Segoe UI Symbol, MS Gothic, Microsoft YaHei, Malgun Gothic, Segoe UI Emoji
   (monochrome).
 - Frame pacing: sleep in `MsgWaitForMultipleObjectsEx` when idle; reader threads wake the UI with one coalesced
-  `PostMessage(WM_APP_WAKE)`; the cursor blink uses a timeout, not a busy loop.
+  `PostMessage(WM_APP_WAKE)`; the cursor blink uses a timeout, not a busy loop. Frames run at vsync while there is
+  user input and for 1 s after it (hover delays); otherwise one frame per wake-up or due `app_wake_in` deadline.
 - Threading: each Tab owns an `SRWLOCK`. Reader threads take it exclusively for `term_feed`; the UI takes it to
   draw and to resize. Tabs are heap objects that live until their pty is closed (`pty_close` joins the callbacks).
 
@@ -203,7 +208,9 @@ Env=PYTHONUTF8=1
 - GUI dev flags: `--ini <file>` (use this config; `none` = defaults, nothing saved), `--type "<text>"` (sent to
   the first tab once it runs; `\r`, `\n`, `\e`, `\t` escapes), `--shot <file.png> [--after <ms>]` (PrintWindow of the
   app window only), `--exit-after <ms>`, `--profile <id> [--admin] [--dir <path>]` (initial tab instead of the
-  defaults; also the user-facing command line).
+  defaults; also the user-facing command line), `--open menu|dialog|settings|tabmenu` (opens the `▾` menu, the New
+  tab dialog, the settings or the active tab's context menu on the third frame, for screenshots). `--shot` /
+  `--exit-after` runs show the window without activating it and ignore real mouse / keyboard input.
 
 ## 10. Decision log
 
@@ -216,3 +223,7 @@ Env=PYTHONUTF8=1
 4. Own ini (not ImGui's ini handler as in peregrine): there is no docking layout to persist, and pure parse /
    write functions are testable.
 5. No reflow on resize: simplest correct behavior; ConPTY repaints the visible screen.
+6. Tab order lives in `app/tabs.cpp`, not in ImGui: the tab bar is not `Reorderable`; each frame ImGui's order of
+   known tabs is overwritten with ours (ImGui only sorts by submission order when a tab is added), and dragging is
+   done by `app/tabbar.cpp`. So "Duplicate" can insert next to its source and hotkeys can activate any tab, with
+   ImGui following via `SetSelected`.
