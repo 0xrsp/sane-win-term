@@ -339,7 +339,7 @@ void tabbar_draw() {
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
     const f32 gear_h = ImGui::GetFrameHeight();
-    ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.5f);
+    ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.35f);
     const bool gear = ImGui::Button("\xE2\x9A\x99##settings", ImVec2(gear_w, gear_h));
     ImGui::PopFont();
     ImGui::PopStyleVar(2);

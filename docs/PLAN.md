@@ -49,3 +49,7 @@ resize, scrollback, selection, settings persistence. Fix or hand back integratio
 - Explorer integration: "Open sane-term here" context-menu entry (per-user registry, opt-in from settings).
 - Single-instance option: a second launch opens a new tab in the running window.
 - Per-tab settings override (font size), tab rename persistence.
+- Redraw during an interactive window resize (the modal size loop blocks the main loop; render from `WM_SIZE` /
+  a timer while `WM_ENTERSIZEMOVE` … `WM_EXITSIZEMOVE`).
+- App icon (generated `.ico` in `gui.rc`).
+- Confirm before closing the window / a tab while a child process is still running (optional setting).
