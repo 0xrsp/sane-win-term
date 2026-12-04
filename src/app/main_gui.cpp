@@ -174,6 +174,28 @@ static COLORREF to_colorref(const f32 c[3]) {
     return RGB((int)(c[0] * 255 + 0.5f), (int)(c[1] * 255 + 0.5f), (int)(c[2] * 255 + 0.5f));
 }
 
+// App icon (gui.rc, tools/gen_icon.py) at the exact size for a DPI: the .ico has pixel-art 16..256 px images, so
+// picking the right one avoids blurry rescaling.
+static HICON load_app_icon(int metric, UINT dpi) {
+    const int px = GetSystemMetricsForDpi(metric, dpi);
+    return (HICON)LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, px, px, 0);
+}
+
+// Window icons for the window's current DPI (after creation and on WM_DPICHANGED); replaces the class defaults.
+static void update_window_icons(HWND hwnd) {
+    static HICON s_icons[2];
+    const int metrics[2] = { SM_CXICON, SM_CXSMICON };
+    const WPARAM kinds[2] = { ICON_BIG, ICON_SMALL };
+    const UINT dpi = GetDpiForWindow(hwnd);
+    for (int i = 0; i < 2; i++) {
+        HICON icon = load_app_icon(metrics[i], dpi);
+        if (!icon) continue;
+        SendMessageW(hwnd, WM_SETICON, kinds[i], (LPARAM)icon);
+        if (s_icons[i]) DestroyIcon(s_icons[i]);
+        s_icons[i] = icon;
+    }
+}
+
 // DWM dark mode (window border, system menu) matching the theme, and the class brush that fills the window before
 // the first frame / while resizing. The caption is ours (titlebar.cpp).
 static void style_window(HWND hwnd) {
@@ -487,6 +509,7 @@ static LRESULT WINAPI wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             s_dpi_changed = true;
             const RECT* r = (const RECT*)lp;
             SetWindowPos(hwnd, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
+            update_window_icons(hwnd);
             return 0;
         }
         case WM_SETTINGCHANGE:
@@ -743,6 +766,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     theme_bg_rgb(bg);
     WNDCLASSEXW wc = { sizeof(wc), CS_CLASSDC, wnd_proc, 0, 0, inst, nullptr, LoadCursorW(nullptr, IDC_ARROW),
                        CreateSolidBrush(to_colorref(bg)), nullptr, L"sane-term", nullptr };
+    const UINT class_dpi = (UINT)(s_dpi_scale * 96.0f + 0.5f);
+    wc.hIcon = load_app_icon(SM_CXICON, class_dpi);
+    wc.hIconSm = load_app_icon(SM_CXSMICON, class_dpi);
     RegisterClassExW(&wc);
     RECT rect;
     bool maximized = false;
@@ -753,6 +779,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         MessageBoxW(nullptr, L"Failed to create a Direct3D 11 device.", L"sane-term", MB_ICONERROR);
         return 1;
     }
+    update_window_icons(s_hwnd);
     style_window(s_hwnd);
     titlebar_init(s_hwnd, s_dev.scripted);
     if (s_dev.maximized) maximized = true;
