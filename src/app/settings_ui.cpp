@@ -1,6 +1,6 @@
 // Settings window (Ctrl+, / ⚙): General, Startup, Bookmarks, Profiles, Appearance. Edits g_config live and calls
 // app_config_changed() after every change (the app debounces saving). Own header row (title + ×), a sidebar of
-// pills, the page on the right (ui_draw.h widgets).
+// page names (no fills), the page on the right (ui_draw.h widgets).
 #include "app/settings_ui.h"
 #include "app/app.h"
 #include "app/schemes.h"
@@ -90,7 +90,7 @@ static void hint_text(const char* text) { ui_hint(text); }
 
 // Table header row in the section-label style (small, secondary, no hover highlight).
 static void table_headers() {
-    ImGui::PushFont(g_fonts.semibold, ui_font_size(13.0f));
+    ImGui::PushFont(nullptr, ui_font_size(12.0f));
     ImGui::PushStyleColor(ImGuiCol_Text, g_pal.text_dim);
     ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0, 0, 0, 0));
@@ -120,6 +120,9 @@ static void colored_wrapped(ImVec4 col, const char* text) {
     ImGui::TextWrapped("%s", text);
     ImGui::PopStyleColor();
 }
+
+// Width of the form label column, the same on every page.
+static f32 label_width() { return floorf(ImGui::GetFontSize() * 10.5f); }
 
 // "Label" in the left column of a form row; the widget follows at x = label_w.
 static void row_label(const char* label, f32 label_w) {
@@ -253,7 +256,7 @@ static void draw_default_dir(f32 label_w) {
 
 static void draw_general() {
     const f32 fs = ImGui::GetFontSize();
-    const f32 label_w = floorf(fs * 10.5f);
+    const f32 label_w = label_width();
 
     ui_section("New tabs");
     draw_default_shell(label_w, fs);
@@ -655,14 +658,9 @@ static void draw_custom(u32 i, f32 label_w, f32 fs, i32* remove_at) {
     snprintf(old_id, sizeof(old_id), "custom:%s", p->name);
     const bool was_default = str_ieq(old_id, g_config.default_profile);
 
-    // One card per profile: a rounded 1 px outline around the fields.
+    // Plain form rows, a hairline between profiles; × at the end of the name row removes it.
     const ImGuiStyle& st = ImGui::GetStyle();
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(ui_px(14.0f), ui_px(12.0f)));
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, ui_px(8.0f));
-    ImGui::BeginChild("##card", ImVec2(0.0f, 0.0f),
-                      ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding,
-                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-    ImGui::PopStyleVar(2);
+    if (i > 0) ui_separator();
     row_label("Name", label_w);
     ImGui::SetNextItemWidth(fs * 16.0f);
     if (ui_input("##name", nullptr, p->name, sizeof(p->name))) {
@@ -673,10 +671,9 @@ static void draw_custom(u32 i, f32 label_w, f32 fs, i32* remove_at) {
         }
         changed();
     }
-    const f32 remove_w = ImGui::CalcTextSize("Remove").x + st.FramePadding.x * 2.0f;
     ImGui::SameLine();
-    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - remove_w);
-    if (ImGui::Button("Remove")) *remove_at = (i32)i;
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight());
+    if (icon_action("##remove", UI_ICON_CLOSE, "Remove this profile")) *remove_at = (i32)i;
 
     row_label("Command line", label_w);
     ImGui::SetNextItemWidth(-FLT_MIN);
@@ -696,7 +693,6 @@ static void draw_custom(u32 i, f32 label_w, f32 fs, i32* remove_at) {
         row_indent(label_w);
         colored_wrapped(col_warn(), "Another profile has the same name; only the first one is listed.");
     }
-    ImGui::EndChild();
     ImGui::PopID();
 }
 
@@ -715,7 +711,7 @@ static void draw_snippet(const char* id, const char* text, u32 lines) {
 
 static void draw_profiles() {
     const f32 fs = ImGui::GetFontSize();
-    const f32 label_w = floorf(fs * 8.5f);
+    const f32 label_w = label_width();
 
     ui_section("Detected shells");
     draw_builtins();
@@ -788,7 +784,7 @@ static void draw_scheme_preview(const ColorScheme* s) {
 
 static void draw_appearance() {
     const f32 fs = ImGui::GetFontSize();
-    const f32 label_w = floorf(fs * 8.5f);
+    const f32 label_w = label_width();
 
     ui_section("Window");
     row_label("Theme", label_w);
@@ -855,7 +851,8 @@ static void draw_appearance() {
     }
     ImGui::EndDisabled();
     row_indent(label_w);
-    hint_text("Ctrl+= / Ctrl+- / Ctrl+0 and Ctrl+mouse wheel change it from the terminal too.");
+    hint_text("Ctrl+click the slider to type a size. Ctrl+= / Ctrl+- / Ctrl+0 and Ctrl+mouse wheel change it from the "
+              "terminal too.");
 }
 
 // ---- window ----------------------------------------------------------------------------------------------------
@@ -891,11 +888,9 @@ void settings_ui_draw() {
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking |
                                    ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, ui_px(10.0f));
     const bool visible = ImGui::Begin("Settings", nullptr, flags);
-    ImGui::PopStyleVar(2);
+    ImGui::PopStyleVar();
     if (visible) {
-        ui_window_shadow();
         s_has_focus = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
         // Esc closes the window, unless it was meant for a text field or a popup (combo) that was open.
         if (s_has_focus && !ImGui::GetIO().WantTextInput && !s_popup_was_open && ImGui::IsKeyPressed(ImGuiKey_Escape, false))

@@ -202,23 +202,30 @@ Dir=K:\source                   ; empty = DefaultDir
 - Look (`app/theme.cpp`, `app/ui_draw.cpp`): two palettes, Light and Dark; *Follow Windows* (default) picks one
   from `AppsUseLightTheme` and follows `WM_SETTINGCHANGE`. One neutral ramp + one accent per mode:
 
-  | | page (title row) | surface (popups, settings) | field | border | text / secondary | accent |
+  | | page (title row) | surface (popups, settings) | field | border / strong | text / secondary | accent |
   |---|---|---|---|---|---|---|
-  | Dark | #1B1B1B | #242424 | #2C2C2C | #383838 | #E8E8E8 / #9B9B9B | #4A90E2 |
-  | Light | #F3F3F3 | #FFFFFF | #FDFDFD | #DEDEDE | #1A1A1A / #6B6B6B | #0A64D8 |
+  | Dark | #1B1B1B | #181818 | #202020 | #2E2E2E / #4C4C4C | #E6E6E6 / #8A8A8A | #4A90E2 |
+  | Light | #F3F3F3 | #FFFFFF | #F7F7F7 | #E5E5E5 / #BDBDBD | #1A1A1A / #737373 | #0A64D8 |
 
-  Hover / press are overlays of the text color (≈ 6 % / 10 %), so they work on any background. Flat everywhere:
-  1 px hairline borders, 6 px control rounding, 8 px popups, 10 px settings / dialogs, a soft shadow outside
-  popups and dialogs (concentric hairlines, nothing drawn inside the window), thin rounded scrollbars, no ImGui
-  title bars or grips. Inter 14 px for UI text, Segoe UI Semibold for titles (18 px) and section labels (13 px,
-  secondary color). The terminal area keeps its scheme colors; the active tab is filled with the scheme background
-  (rounded top, flared bottom corners) so it flows into the terminal, with the scheme foreground as text; inactive
-  tabs are unfilled with secondary text, a rounded hover fill and hairline separators between quiet tabs.
-  Custom-drawn: tabs, vector icons (gear, +, ×, chevrons, check), menu / combo rows (rounded highlight inset from
-  the popup edge, accent bar on the selected row, shortcut / path right-aligned in the secondary color), combo
-  fields (chevron, accent outline while open), text fields' accent focus ring, checkboxes / radios (accent fill),
-  segmented control (theme), slider (font size), sidebar pills, pill buttons, dialog headers (title + ×). Settings
-  and the New tab / rename dialogs use them; plain ImGui buttons, inputs and tables are styled flat by the theme.
+  The title row keeps a step brighter hairline / secondary text (#383838 / #9B9B9B dark, #DEDEDE / #6B6B6B light)
+  and 6 px hover rounding. Hover / press are overlays of the text color (≈ 6 % / 10 %), so they work on any
+  background. Flat and quiet everywhere, no elevation: 1 px hairline borders and no shadows, 4 px control
+  rounding, 6 px popups / settings / dialogs, thin rounded scrollbars, no ImGui title bars or grips; the accent only
+  marks focus / selection, checked state and the one primary button. Inter 14 px for UI text, Segoe UI Semibold
+  16 px for window titles, section labels and table headers Inter 12 px in the secondary color. Forms use one label
+  column on every settings page. The terminal area keeps its scheme colors; the active tab is filled with the
+  scheme background (rounded top, flared bottom corners) so it flows into the terminal, with the scheme foreground
+  as text; inactive tabs are unfilled with secondary text, a rounded hover fill and hairline separators between
+  quiet tabs.
+  Custom-drawn: tabs, vector icons (gear, +, ×, chevrons, check), menu / combo rows (rounded hover highlight inset
+  from the popup edge, thin accent bar on the selected row, shortcut / path right-aligned in the secondary color),
+  combo fields (chevron, accent outline while open), text fields' accent outline while focused, checkboxes /
+  radios (hairline square / circle, checked = accent outline + accent check / dot, no fill), segmented control
+  (theme: hairline outline and dividers, the chosen option on a faint overlay), slider (font size: 2 px track,
+  small accent knob, Ctrl+click / Enter types a value), sidebar entries (no fill: secondary text, primary when
+  hovered / selected, thin accent bar on the selected page), pill buttons, dialog headers (title + ×). Custom
+  profiles are plain form rows separated by hairlines (no cards). Settings and the New tab / rename dialogs use
+  them; plain ImGui buttons are hairline-bordered with no fill, inputs and tables styled flat by the theme.
 - Start-up: `--profile` / `--admin` / `--dir` on the command line open that one tab. Otherwise the `[StartupTab]`
   list opens in order (unknown profile → the default profile, empty dir → the default dir), the first one active;
   with no list (or when none could open) one tab with the default shell / admin / directory. Settings → Startup:
@@ -318,7 +325,10 @@ Dir=K:\source                   ; empty = DefaultDir
     gone; shrinking / scrolling and the close / middle-click / context-menu / drag behavior are reimplemented in
     `app/tabbar.cpp`. Only Light and Dark exist (+ Follow Windows); headings use Segoe UI Semibold from
     `%WINDIR%\Fonts` because Inter is embedded in one weight only. Icons are vector geometry (crisp at any DPI), not
-    font glyphs.
+    font glyphs. After the first round the panels went darker and flatter on the user's request ("less material"):
+    surface close to the title row's darkness, no shadows, smaller radii, no filled pills / cards, hairline
+    checkboxes / buttons, accent only for focus, selection and the primary action. The approved title row keeps its
+    own hairline / secondary colors (`row_border`, `row_text_dim`) and 6 px rounding so it didn't change.
 
 ## 11. Implementation notes (Phase 1 interpretations)
 
