@@ -10,7 +10,7 @@
 #include <windows.h>
 #include <stdio.h>
 
-constexpr u8 C = KMOD_CTRL, S = KMOD_SHIFT, A = KMOD_ALT;
+constexpr u8 C = KMOD_CTRL, S = KMOD_SHIFT;
 
 static const Hotkey HOTKEYS[] = {
     { 'T', C | S, ACMD_NEW_TAB },
@@ -19,9 +19,10 @@ static const Hotkey HOTKEYS[] = {
     { 'D', C | S, ACMD_DUPLICATE_TAB },
     { VK_TAB, C, ACMD_NEXT_TAB },
     { VK_TAB, C | S, ACMD_PREV_TAB },
-    { '1', C | A, ACMD_GOTO_TAB, 0 }, { '2', C | A, ACMD_GOTO_TAB, 1 }, { '3', C | A, ACMD_GOTO_TAB, 2 },
-    { '4', C | A, ACMD_GOTO_TAB, 3 }, { '5', C | A, ACMD_GOTO_TAB, 4 }, { '6', C | A, ACMD_GOTO_TAB, 5 },
-    { '7', C | A, ACMD_GOTO_TAB, 6 }, { '8', C | A, ACMD_GOTO_TAB, 7 }, { '9', C | A, ACMD_GOTO_TAB, 8 },
+    // Ctrl+1..9: the tab labeled [1]..[9] (takes these from the shell: Ctrl+2 = NUL is still Ctrl+Space).
+    { '1', C, ACMD_GOTO_TAB, 0 }, { '2', C, ACMD_GOTO_TAB, 1 }, { '3', C, ACMD_GOTO_TAB, 2 },
+    { '4', C, ACMD_GOTO_TAB, 3 }, { '5', C, ACMD_GOTO_TAB, 4 }, { '6', C, ACMD_GOTO_TAB, 5 },
+    { '7', C, ACMD_GOTO_TAB, 6 }, { '8', C, ACMD_GOTO_TAB, 7 }, { '9', C, ACMD_GOTO_TAB, 8 },
     { 'C', C, ACMD_COPY_IF_SELECTION },
     { 'C', C | S, ACMD_COPY },
     { VK_INSERT, C, ACMD_COPY },

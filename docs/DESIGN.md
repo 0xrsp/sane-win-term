@@ -168,7 +168,9 @@ Env=PYTHONUTF8=1
   caption (DefWindowProc's left / right / bottom frame kept; inset by the frame thickness at the top when maximized),
   so snap, animations, the taskbar and DWM dark mode / rounded corners / border stay native. One row at the top,
   32 px at 100 % (DPI-scaled): ImGui tab bar (bottom-aligned; drag to reorder, middle-click / × closes, admin tabs
-  tinted with the error color and labeled "Admin"), `+` (new-tab dropdown) right after the tabs, free space, `⚙`
+  tinted with the error color and labeled "Admin"; label `[n] <short> <title>` — n = position for Ctrl+n, short =
+  the title's last `/` or `\` component, omitted for renamed tabs and path-less titles), `+` (new-tab dropdown)
+  right after the tabs, free space, `⚙`
   (settings), then our minimize / maximize-restore / close buttons (46 px each, drawn with ImDrawList; close hover
   #C42B1C). The row dims while the window is inactive; a 1 px top line in the border color when not maximized.
   `WM_NCHITTEST`: top band (frame thickness, not maximized) → `HTTOP*`; caption buttons → `HTMINBUTTON` /
@@ -193,7 +195,8 @@ Env=PYTHONUTF8=1
   the terminal consumed makes no `WM_CHAR`. AltGr (LeftCtrl + RightAlt) counts as neither Ctrl nor Alt; modifier
   keys, Alt+F4 and Alt+Space always reach the window. On an exited / failed tab Enter restarts and Esc closes.
 - Hotkeys: Ctrl+Shift+T new tab, Ctrl+Shift+N New tab dialog, Ctrl+Shift+W close tab, Ctrl+Shift+D duplicate,
-  Ctrl+Tab / Ctrl+Shift+Tab next / previous, Ctrl+Alt+1..9 go to tab, Ctrl+C copy (when a selection exists, else
+  Ctrl+Tab / Ctrl+Shift+Tab next / previous, Ctrl+1..9 go to tab [1]..[9] (so the shell doesn't get Ctrl+digit
+  codes; NUL is still Ctrl+Space), Ctrl+C copy (when a selection exists, else
   ^C to the shell), Ctrl+V / Shift+Insert / Ctrl+Shift+V paste, Ctrl+Shift+C copy, Shift+PgUp / PgDn scroll,
   Ctrl+Shift+Home / End top / bottom, Ctrl+= / Ctrl+- / Ctrl+0 font size, Ctrl+wheel zoom, Ctrl+, settings.
 - Mouse: drag selects (Alt+drag = block), double-click word, triple-click line, right-click = copy if selection else

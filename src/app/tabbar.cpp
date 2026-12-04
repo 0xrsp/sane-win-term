@@ -73,18 +73,36 @@ void tabbar_open_context_menu() {
     app_wake();
 }
 
-// "Admin · <title>###tab<id>": the title without "##" (ImGui would cut the label there), at most ~60 bytes.
-static void tab_label(Tab* t, char* out, u32 cap) {
-    char title[256];
+// Last path component of a title ("UCRT64:/k/source/platform" → "platform", "C:\WINDOWS\system32\cmd.exe" →
+// "cmd.exe"); empty when the title has no '/' or '\'.
+static void short_name(const char* title, char* out, u32 cap) {
+    u32 end = (u32)strlen(title);
+    while (end > 0 && (title[end - 1] == '/' || title[end - 1] == '\\')) --end;
+    u32 start = end;
+    while (start > 0 && title[start - 1] != '/' && title[start - 1] != '\\') --start;
+    if (start == 0 || start == end) {
+        if (cap) out[0] = 0;
+        return;
+    }
+    snprintf(out, cap, "%.*s", (int)(end - start), title + start);
+}
+
+// "[<n>] Admin · <short> <title>###tab<id>": n = 1-based position (Ctrl+n), short = the title's last path component
+// (omitted for renamed tabs and titles without a path), "##" in titles broken up (ImGui would cut the label there).
+static void tab_label(Tab* t, u32 index, char* out, u32 cap) {
+    char title[256], name[128] = {};
     tab_title(t, title, sizeof(title));
-    char clean[256];
+    if (!t->custom_title[0]) short_name(title, name, sizeof(name));
+    char text[400];
+    snprintf(text, sizeof(text), "[%u] %s%s%s%s", index + 1, t->admin ? "Admin \xC2\xB7 " : "", name, name[0] ? " " : "", title);
+    char clean[400];
     u32 n = 0;
-    for (const char* s = title; *s && n + 4 < sizeof(clean); ++s) {
+    for (const char* s = text; *s && n + 4 < sizeof(clean); ++s) {
         clean[n++] = *s;
         if (*s == '#' && s[1] == '#') clean[n++] = ' ';
     }
     clean[n] = 0;
-    snprintf(out, cap, "%s%s###tab%u", t->admin ? "Admin \xC2\xB7 " : "", clean, t->id);
+    snprintf(out, cap, "%s###tab%u", clean, t->id);
 }
 
 // Overwrites ImGui's order of our tabs with tabs.cpp's (the slots of other items — buttons — are kept).
@@ -273,7 +291,7 @@ void tabbar_draw() {
         ImGuiID ids[TAB_MAX];
         char labels[TAB_MAX][300];
         for (u32 i = 0; i < n; ++i) {
-            tab_label(tabs_at(i), labels[i], sizeof(labels[i]));
+            tab_label(tabs_at(i), i, labels[i], sizeof(labels[i]));
             ids[i] = ImGui::GetID(labels[i]);      // == the tab item's id (same ID stack as BeginTabItem)
         }
         push_order(tb, ids, n);
