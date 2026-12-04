@@ -575,7 +575,7 @@ static void tick_timers(f64 now, bool occluded) {
         Tab* t = tabs_find(s_dev.type_tab);
         if (!t || (t->state.load() != TAB_STARTING && t->state.load() != TAB_RUNNING)) {
             s_dev.type_len = 0;     // the tab is gone or its process ended
-        } else if (t->state.load() == TAB_RUNNING) {
+        } else if (t->state.load() == TAB_RUNNING && t->had_output.load()) {
             if (s_dev.type_at == 0.0) {
                 s_dev.type_at = now + 0.3;
             } else if (now >= s_dev.type_at) {

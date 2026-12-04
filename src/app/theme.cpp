@@ -155,7 +155,19 @@ struct MappedFont {
 // and fallback glyphs are baked lazily). Shared by the UI and mono fonts.
 static MappedFont s_files[] = {
     { L"CascadiaMono.ttf" }, { L"consola.ttf" }, { L"segoeui.ttf" }, { L"seguisym.ttf" }, { L"seguiemj.ttf" },
+    { L"msgothic.ttc" }, { L"msyh.ttc" }, { L"malgun.ttf" },
 };
+
+// Fallbacks merged after the main font, in lookup order: symbols / box drawing, Japanese (kana + common kanji),
+// Chinese (wider Han coverage), Korean (Hangul), emoji (monochrome outlines). Missing files are skipped. Only the
+// glyphs actually used are baked, and the files are mapped, so the cost is address space plus the touched pages.
+static const wchar_t* const FALLBACKS[] = { L"seguisym.ttf", L"msgothic.ttc", L"msyh.ttc", L"malgun.ttf", L"seguiemj.ttf" };
+
+static ImFont* add_file_font(const wchar_t* file, bool merge);
+
+static void add_fallbacks() {
+    for (const wchar_t* f : FALLBACKS) add_file_font(f, true);
+}
 
 static MappedFont* map_font(const wchar_t* file) {
     MappedFont* m = nullptr;
@@ -201,18 +213,15 @@ static ImFont* add_embedded_inter() {
 }
 
 void theme_load_fonts() {
-    // UI: Inter (embedded) → Segoe UI, + Segoe UI Symbol for glyphs like ⚙ ▾ ✕.
+    // UI: Inter (embedded) → Segoe UI, + the fallbacks (⚙ ▾, CJK tab titles, ...).
     g_fonts.regular = add_embedded_inter();
     if (!g_fonts.regular) g_fonts.regular = add_file_font(L"segoeui.ttf", false);
-    if (g_fonts.regular) add_file_font(L"seguisym.ttf", true);
-    // Terminal: Cascadia Mono → Consolas, + Segoe UI Symbol (box / symbols) and Segoe UI Emoji (monochrome
-    // outlines) for glyphs the mono font lacks. Merged sources are only consulted for missing glyphs.
+    if (g_fonts.regular) add_fallbacks();
+    // Terminal: Cascadia Mono → Consolas, + the same fallbacks. Merged sources are only consulted for glyphs the
+    // mono font lacks; term_view places every glyph on the cell grid, so their metrics don't matter.
     g_fonts.mono = add_file_font(L"CascadiaMono.ttf", false);
     if (!g_fonts.mono) g_fonts.mono = add_file_font(L"consola.ttf", false);
-    if (g_fonts.mono) {
-        add_file_font(L"seguisym.ttf", true);
-        add_file_font(L"seguiemj.ttf", true);
-    }
+    if (g_fonts.mono) add_fallbacks();
     if (!g_fonts.regular) g_fonts.regular = ImGui::GetIO().Fonts->AddFontDefault();
     if (!g_fonts.mono) g_fonts.mono = g_fonts.regular;
 }

@@ -68,8 +68,7 @@ static void on_output(void* user, const u8* data, u32 len) {
     AcquireSRWLockExclusive(&t->lock);
     term_feed(&t->term, data, len);
     ReleaseSRWLockExclusive(&t->lock);
-    u32 starting = TAB_STARTING;
-    t->state.compare_exchange_strong(starting, TAB_RUNNING);
+    t->had_output.store(true);
     flush_replies(t);
     app_wake();
 }
@@ -93,6 +92,7 @@ static void fail(Tab* t, const char* error) {
 // Fresh Term at the current grid size + the child process. On failure the tab is TAB_FAILED.
 static void tab_start(Tab* t) {
     t->state.store(TAB_STARTING);
+    t->had_output.store(false);
     t->shown_state = TAB_STARTING;
     t->exit_code = 0;
     t->error[0] = 0;
@@ -131,6 +131,9 @@ static void tab_start(Tab* t) {
     AcquireSRWLockExclusive(&t->lock);
     t->pty = pty;
     ReleaseSRWLockExclusive(&t->lock);
+    // Input is accepted from now on (pty buffers it for a pending elevated spawn). Unless the child already ended.
+    u32 starting = TAB_STARTING;
+    t->state.compare_exchange_strong(starting, TAB_RUNNING);
 }
 
 // Ends the child and frees the Term (the Tab itself stays). Never under the lock.

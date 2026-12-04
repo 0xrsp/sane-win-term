@@ -190,7 +190,8 @@ Env=PYTHONUTF8=1
 - Render: ImGui draw list per visible row — background runs merged, glyphs placed per cell at `col × cell_w`
   (fallback glyphs never shift the grid), bold = bright color + 1 px faux-bold, underline / strike as lines, cursor
   block / bar / underline (blinking, hollow when unfocused), selection overlay. Cell size from the mono font at the
-  current size, snapped to whole pixels. Fallback fonts merged lazily: Segoe UI Symbol, Segoe UI Emoji
+  current size, snapped to whole pixels. Fallback fonts merged into the mono and UI fonts (files memory-mapped,
+  glyphs baked on first use): Segoe UI Symbol, MS Gothic, Microsoft YaHei, Malgun Gothic, Segoe UI Emoji
   (monochrome).
 - Frame pacing: sleep in `MsgWaitForMultipleObjectsEx` when idle; reader threads wake the UI with one coalesced
   `PostMessage(WM_APP_WAKE)`; the cursor blink uses a timeout, not a busy loop. Frames run at vsync while there is

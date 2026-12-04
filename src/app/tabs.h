@@ -36,6 +36,7 @@ struct Tab {
 
     // Added by agent D (UI thread only):
     u32 shown_state;                    // last state tabs_poll acted on (exit / failure message written once)
+    std::atomic<bool> had_output;       // the child has written something (set by the reader thread)
 };
 
 u32 tabs_count();
