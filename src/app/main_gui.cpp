@@ -539,7 +539,8 @@ static void draw_frame() {
     // no popup / modal is open and no text field is active.
     ImGuiContext& g = *ImGui::GetCurrentContext();
     const bool main_focused = !g.NavWindow || g.NavWindow->RootWindow == s_main_window;
-    s_term_keys = tabs_active() && main_focused && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup) && !ImGui::GetIO().WantTextInput;
+    s_term_keys = tabs_active() && main_focused && !settings_ui_has_focus() && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup) &&
+                  !ImGui::GetIO().WantTextInput;
 }
 
 // ---- dev flags -----------------------------------------------------------------------------------------
@@ -567,8 +568,9 @@ static void decode_type_text(const char* s) {
     s_dev.type_len = n;
 }
 
-// Timers that don't need a frame: --type, --exit-after (after a pending --shot), the debounced config save.
-static void tick_timers(f64 now) {
+// Timers that don't need a frame: --type, --exit-after, the debounced config save. A --shot that is due first
+// gets its frame (unless the window can't be drawn), then the exit happens on the next pass.
+static void tick_timers(f64 now, bool occluded) {
     if (s_dev.type_len) {
         Tab* t = tabs_find(s_dev.type_tab);
         if (!t || (t->state.load() != TAB_STARTING && t->state.load() != TAB_RUNNING)) {
@@ -583,7 +585,7 @@ static void tick_timers(f64 now) {
             }
         }
     }
-    if (s_dev.exit_at != 0.0 && now >= s_dev.exit_at && s_dev.shot_at == 0.0) s_quit = true;
+    if (s_dev.exit_at != 0.0 && now >= s_dev.exit_at && (s_dev.shot_at == 0.0 || s_dev.shot_at > now || occluded)) s_quit = true;
     if (s_save_at != 0.0 && now >= s_save_at) save_config_now();
 }
 
@@ -752,14 +754,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         s_wake_posted = false;      // output fed after this point posts a new wake-up
         if (s_quit) break;
         tabs_poll();
-        f64 now = timer_now();
-        tick_timers(now);
-        if (s_quit) break;
-
         const bool minimized = IsIconic(s_hwnd) != 0;
         const bool occluded = minimized ||
                               (s_gfx.occluded && s_gfx.swapchain->Present(0, DXGI_PRESENT_TEST) == DXGI_STATUS_OCCLUDED);
-        now = timer_now();
+        f64 now = timer_now();
+        tick_timers(now, occluded);
+        if (s_quit) break;
         if (occluded && s_wake_at != 0.0 && now >= s_wake_at) s_wake_at = 0.0;     // nothing to show
         const bool redraw_due = (s_wake_at != 0.0 && now >= s_wake_at) || (s_dev.shot_at != 0.0 && now >= s_dev.shot_at);
         if (occluded || (!woke && !redraw_due && now - last_input > 1.0) || s_pick.pending) {
@@ -773,7 +773,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
             DWORD timeout = INFINITE;
             if (deadline != 0.0) timeout = deadline > now ? (DWORD)ceil((deadline - now) * 1000.0) : 0;
             if (occluded && !minimized && timeout > 250) timeout = 250;     // un-occlusion sends no message
-            if (s_dev.type_len && timeout > 50) timeout = 50;               // waiting for the first output
             MsgWaitForMultipleObjectsEx(0, nullptr, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
             continue;
         }

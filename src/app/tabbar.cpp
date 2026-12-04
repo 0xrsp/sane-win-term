@@ -31,6 +31,7 @@ struct TabBarState {
     TabRect prev[TAB_MAX], cur[TAB_MAX];    // tab rects of the last / this frame (drag reorder, popup placement)
     u32 prev_count, cur_count;
     ImVec2 menu_anchor;         // bottom-right of the "▾" button
+    f32 menu_left;              // its left edge
     bool open_menu, open_ctx, open_rename;
     u32 ctx_id, rename_id;      // Tab.id of the context menu / rename popup
     ImVec2 ctx_pos;
@@ -233,7 +234,11 @@ static void newtab_menu() {
         s_bar.open_menu = false;
         ImGui::OpenPopup("##newtab_menu");
     }
-    ImGui::SetNextWindowPos(s_bar.menu_anchor, ImGuiCond_Appearing, ImVec2(1.0f, 0.0f));
+    // Opens below the "▾" button, extending away from the nearer window edge.
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    const bool right_half = s_bar.menu_anchor.x > vp->WorkPos.x + vp->WorkSize.x * 0.5f;
+    ImGui::SetNextWindowPos(right_half ? s_bar.menu_anchor : ImVec2(s_bar.menu_left, s_bar.menu_anchor.y), ImGuiCond_Appearing,
+                            ImVec2(right_half ? 1.0f : 0.0f, 0.0f));
     if (ImGui::BeginPopup("##newtab_menu")) {
         newtab_menu_items();
         ImGui::EndPopup();
@@ -245,9 +250,10 @@ void tabbar_draw() {
     const f32 margin = floorf(6.0f * sc), top = floorf(5.0f * sc);
     const f32 strip_h = ImGui::GetFrameHeight() + floorf(1.0f * sc) + 1.0f;
     const ImVec2 avail = ImGui::GetContentRegionAvail();
+    const f32 gear_w = floorf(ImGui::GetFrameHeight() * 1.25f), gap = floorf(4.0f * sc);
     ImGui::SetCursorPos(ImVec2(margin, top));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-    ImGui::BeginChild("##strip", ImVec2(avail.x - margin * 2.0f, strip_h), ImGuiChildFlags_None,
+    ImGui::BeginChild("##strip", ImVec2(avail.x - margin * 2.0f - gear_w - gap, strip_h), ImGuiChildFlags_None,
                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground);
     ImGui::PopStyleVar();
 
@@ -311,10 +317,8 @@ void tabbar_draw() {
         theme_help(tip);
         if (ImGui::TabItemButton("\xE2\x96\xBE", ImGuiTabItemFlags_Trailing | ImGuiTabItemFlags_NoTooltip)) s_bar.open_menu = true;
         s_bar.menu_anchor = ImVec2(ImGui::GetItemRectMax().x, ImGui::GetItemRectMax().y);
+        s_bar.menu_left = ImGui::GetItemRectMin().x;
         theme_help("Shell, administrator, directory\xE2\x80\xA6");
-        if (ImGui::TabItemButton("\xE2\x9A\x99", ImGuiTabItemFlags_Trailing | ImGuiTabItemFlags_NoTooltip)) settings_ui_open(SETTINGS_GENERAL);
-        snprintf(tip, sizeof(tip), "Settings (%s)", hotkey_name(ACMD_SETTINGS, keys, sizeof(keys)));
-        theme_help(tip);
         ImGui::EndTabBar();
 
         memcpy(s_bar.prev, s_bar.cur, sizeof(TabRect) * s_bar.cur_count);
@@ -329,6 +333,20 @@ void tabbar_draw() {
     context_menu();
     rename_popup();
     ImGui::EndChild();
+
+    // Settings, at the right end of the strip (a frameless button with a larger glyph).
+    ImGui::SameLine(0.0f, gap);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
+    const f32 gear_h = ImGui::GetFrameHeight();
+    ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.5f);
+    const bool gear = ImGui::Button("\xE2\x9A\x99##settings", ImVec2(gear_w, gear_h));
+    ImGui::PopFont();
+    ImGui::PopStyleVar(2);
+    if (gear) settings_ui_open(SETTINGS_GENERAL);
+    char keys[32], tip[64];
+    snprintf(tip, sizeof(tip), "Settings (%s)", hotkey_name(ACMD_SETTINGS, keys, sizeof(keys)));
+    theme_help(tip);
     ImGui::SetCursorPos(ImVec2(0.0f, top + strip_h));
 }
 
