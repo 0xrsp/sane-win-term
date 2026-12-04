@@ -1,6 +1,7 @@
 #pragma once
-// Child processes behind a pseudo console (DESIGN.md §5): local ConPTY sessions, and admin sessions hosted by one
-// elevated broker per GUI instance. Owner: agent B (pty).
+// Child processes behind a pseudo console (DESIGN.md §5): local ConPTY sessions, and admin sessions hosted by an
+// elevated broker that lives only while an admin session runs (each new broker means a new UAC prompt).
+// Owner: agent B (pty).
 //
 // Threading: callbacks run on internal threads (never the caller's). For one Pty, on_output calls are serialized
 // and in order; on_exit is the last callback and runs exactly once (also when the spawn fails asynchronously).
@@ -10,10 +11,13 @@
 struct Pty;     // opaque
 
 struct PtySpawn {
-    const char* cmdline;    // UTF-8 command line (exe + arguments), as for CreateProcessW
-    const char* cwd;        // UTF-8 start directory; null / empty = this process's
+    const char* cmdline;    // UTF-8 command line (exe + arguments), as for CreateProcessW. The program is an absolute
+                            // path (quote it when it has spaces; elevated sessions require that) or a plain name
+                            // searched in System32, the Windows directory and the absolute PATH entries only
+    const char* cwd;        // UTF-8 start directory; null / empty = %USERPROFILE% (never this process's directory)
     const char* env;        // extra environment, UTF-8 "NAME=value\n..." lines merged over the inherited environment;
-                            // null / empty = none
+                            // null / empty = none. Elevated sessions drop code-injecting variables (NODE_OPTIONS,
+                            // COR_PROFILER*, BASH_ENV, ...) and get NoDefaultCurrentDirectoryInExePath=1
     u32 cols, rows;         // initial size (clamped to [1, 1000])
     bool elevated;          // run as administrator (broker; local when this process is already elevated)
 };

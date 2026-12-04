@@ -279,29 +279,101 @@ TEST(test_pty_many, "pty: several sessions at once") {
 
 // ---- broker (non-elevated, started with CreateProcess) -----------------------------------------------------------
 
+static u64 my_creation_time() {
+    FILETIME c, e, k, u;
+    GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u);
+    return ((u64)c.dwHighDateTime << 32) | c.dwLowDateTime;
+}
+
+// Starts `sane-term.exe <args>` (a broker that is not elevated).
+static bool start_gui_exe(const wchar_t* args, PROCESS_INFORMATION* pi) {
+    wchar_t cmd[512];
+    swprintf(cmd, 512, L"\"%s\" %s", test_gui_exe(), args);
+    STARTUPINFOW si = { sizeof(si) };
+    *pi = {};
+    return CreateProcessW(test_gui_exe(), cmd, nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, pi) != 0;
+}
+
+// Waits for a process started by start_gui_exe and closes it; returns its exit code (0xFFFFFFFF: didn't end).
+static DWORD finish_gui_exe(PROCESS_INFORMATION* pi, DWORD ms = 10000) {
+    DWORD code = 0xFFFFFFFF;
+    if (WaitForSingleObject(pi->hProcess, ms) == WAIT_OBJECT_0) GetExitCodeProcess(pi->hProcess, &code);
+    else TerminateProcess(pi->hProcess, 1);
+    CloseHandle(pi->hProcess);
+    CloseHandle(pi->hThread);
+    return code;
+}
+
 TEST(test_pty_broker_args, "pty: broker rejects bad arguments") {
-    struct Case { const wchar_t* args; } cases[] = {
-        { L"--pty-broker" },
-        { L"--pty-broker \\\\.\\pipe\\other-name 4" },
-        { L"--pty-broker \\\\.\\pipe\\sane-term-1-00 notanumber" },
-        { L"--pty-broker \\\\.\\pipe\\sane-term-1-00 4" },  // the pipe doesn't exist / pid 4 isn't its server
+    const DWORD me = GetCurrentProcessId();
+    wchar_t pipe[96], old_format[256], wrong_time[256], extra[256], no_pipe[256];
+    swprintf(pipe, 96, L"\\\\.\\pipe\\sane-term-%lu-0123456789abcdef0123456789abcdef", me);
+    swprintf(old_format, 256, L"--pty-broker %s %lu", pipe, me);
+    swprintf(wrong_time, 256, L"--pty-broker %s %lu %016llx", pipe, me, (unsigned long long)(my_creation_time() ^ 1));
+    swprintf(extra, 256, L"--pty-broker %s %lu %016llx x", pipe, me, (unsigned long long)my_creation_time());
+    swprintf(no_pipe, 256, L"--pty-broker %s %lu %016llx", pipe, me, (unsigned long long)my_creation_time());
+    struct Case {
+        const wchar_t* args;
+        DWORD code;     // 2 bad arguments, 3 not the GUI it names, 4 no pipe
+    } cases[] = {
+        { L"--pty-broker", 2 },
+        { L"--pty-broker \\\\.\\pipe\\other-name 4 0000000000000001", 2 },
+        { L"--pty-broker \\\\.\\pipe\\sane-term-1-00 notanumber 0000000000000001", 2 },
+        { old_format, 2 },
+        { extra, 2 },
+        { wrong_time, 3 },
+        { L"--pty-broker \\\\.\\pipe\\sane-term-4-0123456789abcdef0123456789abcdef 4 0000000000000001", 3 },
+        { no_pipe, 4 },
     };
     for (const Case& k : cases) {
-        wchar_t cmd[512];
-        swprintf(cmd, 512, L"\"%s\" %s", test_gui_exe(), k.args);
-        STARTUPINFOW si = { sizeof(si) };
-        PROCESS_INFORMATION pi = {};
-        CHECK(CreateProcessW(test_gui_exe(), cmd, nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi));
+        PROCESS_INFORMATION pi;
+        CHECK(start_gui_exe(k.args, &pi));
         if (!pi.hProcess) continue;
-        const bool ended = WaitForSingleObject(pi.hProcess, 10000) == WAIT_OBJECT_0;
-        CHECK(ended);
-        if (!ended) TerminateProcess(pi.hProcess, 1);
-        DWORD code = 0;
-        GetExitCodeProcess(pi.hProcess, &code);
-        CHECKF(code != 0, "broker accepted '%ls'", k.args);
-        CloseHandle(pi.hProcess);
-        CloseHandle(pi.hThread);
+        const DWORD code = finish_gui_exe(&pi);
+        CHECKF(code == k.code, "broker '%ls' exited %lu, want %lu", k.args, code, k.code);
     }
+}
+
+TEST(test_pty_broker_gui_check, "pty: broker connects only to the GUI with the right creation time") {
+    const DWORD me = GetCurrentProcessId();
+    LARGE_INTEGER qpc;
+    QueryPerformanceCounter(&qpc);
+    wchar_t name[96];
+    swprintf(name, 96, L"\\\\.\\pipe\\sane-term-%lu-%016llx%08lx%08lx", me, (unsigned long long)qpc.QuadPart,
+             (unsigned long)GetTickCount(), (unsigned long)(me * 2654435761u));
+    HANDLE pipe = CreateNamedPipeW(name, PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE | FILE_FLAG_OVERLAPPED,
+                                   PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 4096, 4096, 0, nullptr);
+    CHECK(pipe != INVALID_HANDLE_VALUE);
+    if (pipe == INVALID_HANDLE_VALUE) return;
+    OVERLAPPED ov = {};
+    ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    const bool pending = !ConnectNamedPipe(pipe, &ov) && GetLastError() == ERROR_IO_PENDING;
+    CHECK(pending);
+
+    wchar_t args[256];
+    PROCESS_INFORMATION pi;
+    swprintf(args, 256, L"--pty-broker %s %lu %016llx", name, me, (unsigned long long)(my_creation_time() ^ 0x10));
+    CHECK(start_gui_exe(args, &pi));
+    if (pi.hProcess) CHECK(finish_gui_exe(&pi) == 3);
+    CHECKF(WaitForSingleObject(ov.hEvent, 0) == WAIT_TIMEOUT, "a broker with the wrong creation time connected");
+
+    swprintf(args, 256, L"--pty-broker %s %lu %016llx", name, me, (unsigned long long)my_creation_time());
+    CHECK(start_gui_exe(args, &pi));
+    bool connected = false;
+    if (pi.hProcess) {
+        connected = pending && WaitForSingleObject(ov.hEvent, 10000) == WAIT_OBJECT_0;
+        CHECKF(connected, "the broker didn't connect");
+        ULONG client = 0;
+        CHECK(connected && GetNamedPipeClientProcessId(pipe, &client) && client == pi.dwProcessId);
+    }
+    if (pending && !connected) {
+        DWORD done = 0;
+        CancelIoEx(pipe, &ov);
+        GetOverlappedResult(pipe, &ov, &done, TRUE);
+    }
+    CloseHandle(pipe);      // the broker sees the pipe break and exits
+    if (pi.hProcess) CHECK(finish_gui_exe(&pi) == (connected ? 0u : 4u));
+    CloseHandle(ov.hEvent);
 }
 
 TEST(test_pty_broker_fail, "pty: broker that can't start -> on_exit error") {
@@ -376,7 +448,7 @@ TEST(test_pty_broker, "pty: elevated sessions through the broker (no UAC)") {
     close_checked(py, &y);
     cap_free(&y);
 
-    // The connection stays up: another session reuses it.
+    // Every session ended, so the broker went away: the next one starts a new broker.
     Capture e;
     cap_init(&e);
     Pty* pe = spawn(&e, "cmd.exe /c exit 5", nullptr, nullptr, true);
@@ -393,21 +465,45 @@ TEST(test_pty_broker, "pty: elevated sessions through the broker (no UAC)") {
     cap_free(&f);
 }
 
-// The broker this process started (a child sane-term.exe), 0 if none.
-static u32 find_broker_pid() {
+// Brokers this process started that still run (child sane-term.exe processes). Returns how many; the first in *pid.
+static u32 live_brokers(u32* pid) {
+    *pid = 0;
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap == INVALID_HANDLE_VALUE) return 0;
     PROCESSENTRY32W e = { sizeof(e) };
-    u32 pid = 0;
-    for (BOOL ok = Process32FirstW(snap, &e); ok && !pid; ok = Process32NextW(snap, &e))
-        if (e.th32ParentProcessID == GetCurrentProcessId() && !_wcsicmp(e.szExeFile, L"sane-term.exe")) pid = e.th32ProcessID;
+    u32 n = 0;
+    for (BOOL ok = Process32FirstW(snap, &e); ok; ok = Process32NextW(snap, &e)) {
+        if (e.th32ParentProcessID != GetCurrentProcessId() || _wcsicmp(e.szExeFile, L"sane-term.exe")) continue;
+        HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, e.th32ProcessID);
+        const bool alive = h && WaitForSingleObject(h, 0) == WAIT_TIMEOUT;
+        if (h) CloseHandle(h);
+        if (!alive) continue;
+        if (!n++) *pid = e.th32ProcessID;
+    }
     CloseHandle(snap);
-    return pid;
+    return n;
+}
+
+// The one running broker, 0 if none (or more than one).
+static u32 find_broker_pid() {
+    u32 pid = 0;
+    return live_brokers(&pid) == 1 ? pid : 0;
+}
+
+static bool wait_no_broker(DWORD ms = 10000) {
+    const ULONGLONG end = GetTickCount64() + ms;
+    u32 pid = 0;
+    while (live_brokers(&pid)) {
+        if (GetTickCount64() >= end) return false;
+        Sleep(20);
+    }
+    return true;
 }
 
 TEST(test_pty_broker_dies, "pty: broker dies -> sessions end with an error, next spawn restarts it") {
     if (pty_process_elevated()) return;
     pty_test_broker_without_uac(test_gui_exe());
+    CHECKF(wait_no_broker(), "a broker of an earlier test still runs");
     Capture a;
     cap_init(&a);
     Pty* pa = spawn(&a, "cmd.exe /q /k", nullptr, nullptr, true);
@@ -435,4 +531,223 @@ TEST(test_pty_broker_dies, "pty: broker dies -> sessions end with an error, next
     CHECK(wait_exit(&b) && b.exit_code == 0);
     close_checked(pb, &b);
     cap_free(&b);
+    CHECKF(wait_no_broker(), "the broker outlived its sessions");
+}
+
+TEST(test_pty_broker_lifetime, "pty: broker exits with the last admin session; the next spawn starts a new one") {
+    if (pty_process_elevated()) return;
+    pty_test_broker_without_uac(test_gui_exe());
+    CHECKF(wait_no_broker(), "a broker of an earlier test still runs");
+    // The last admin session is closed: the broker exits.
+    Capture a;
+    cap_init(&a);
+    Pty* pa = spawn(&a, "cmd.exe /q /k", nullptr, nullptr, true);
+    CHECK(pty_write(pa, "echo life-1\r", 12));
+    CHECK(wait_text(&a, "life-1"));
+    const u32 b1 = find_broker_pid();
+    HANDLE h1 = b1 ? OpenProcess(SYNCHRONIZE, FALSE, b1) : nullptr;
+    CHECK(h1 != nullptr);
+    close_checked(pa, &a);
+    cap_free(&a);
+    CHECKF(h1 && WaitForSingleObject(h1, 10000) == WAIT_OBJECT_0, "the broker outlived the last closed admin session");
+
+    // A new broker for the next session; it exits as soon as the child exits, while the tab still holds the Pty.
+    Capture b;
+    cap_init(&b);
+    Pty* pb = spawn(&b, "cmd.exe /q /k", nullptr, nullptr, true);
+    CHECK(pty_write(pb, "echo life-2\r", 12));
+    CHECKF(wait_text(&b, "life-2"), "no second broker");
+    const u32 b2 = find_broker_pid();
+    HANDLE h2 = b2 ? OpenProcess(SYNCHRONIZE, FALSE, b2) : nullptr;
+    CHECK(h2 != nullptr && h2 != h1);
+    CHECK(pty_write(pb, "exit 2\r", 7));
+    CHECK(wait_exit(&b) && b.exit_code == 2 && !b.error[0]);
+    CHECKF(h2 && WaitForSingleObject(h2, 10000) == WAIT_OBJECT_0, "the broker outlived the last exited admin session");
+    close_checked(pb, &b);
+    cap_free(&b);
+    if (h1) CloseHandle(h1);
+    if (h2) CloseHandle(h2);
+
+    // Spawns racing with the teardown: each one starts as the previous broker goes down.
+    constexpr u32 N = 6;
+    Capture c[N];
+    Pty* pc[N] = {};
+    for (u32 i = 0; i < N; ++i) {
+        cap_init(&c[i]);
+        pc[i] = spawn(&c[i], "cmd.exe /c exit 6", nullptr, nullptr, true);
+        CHECKF(wait_exit(&c[i]) && c[i].exit_code == 6 && !c[i].error[0], "round %u: exit %u '%s'", i, c[i].exit_code,
+               c[i].error);
+        if (i) close_checked(pc[i - 1], &c[i - 1]);
+    }
+    close_checked(pc[N - 1], &c[N - 1]);
+    for (u32 i = 0; i < N; ++i) cap_free(&c[i]);
+    CHECKF(wait_no_broker(), "a broker outlived its sessions");
+}
+
+static void run_short_elevated(u32 round) {
+    Capture c;
+    cap_init(&c);
+    Pty* p = spawn(&c, "cmd.exe /c exit 4", nullptr, nullptr, true);
+    CHECKF(wait_exit(&c) && c.exit_code == 4 && !c.error[0], "round %u: exit %u '%s'", round, c.exit_code, c.error);
+    close_checked(p, &c);
+    cap_free(&c);
+}
+
+TEST(test_pty_broker_reap, "pty: broker frees sessions whose child exited") {
+    if (pty_process_elevated()) return;
+    pty_test_broker_without_uac(test_gui_exe());
+    CHECKF(wait_no_broker(), "a broker of an earlier test still runs");
+    // A running session keeps the broker up while many short ones come and go.
+    Capture anchor;
+    cap_init(&anchor);
+    Pty* pa = spawn(&anchor, "cmd.exe /q /k", nullptr, nullptr, true);
+    CHECK(pty_write(pa, "echo anchor-up\r", 15));
+    CHECK(wait_text(&anchor, "anchor-up"));
+    const u32 broker = find_broker_pid();
+    HANDLE hb = broker ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, broker) : nullptr;
+    CHECK(hb != nullptr);
+    for (u32 i = 0; i < 5; ++i) run_short_elevated(i);
+    Sleep(300);
+    DWORD base = 0, now = 0;
+    CHECK(hb && GetProcessHandleCount(hb, &base));
+    // Each leaked session would keep ~8 handles (process, pipes, event, threads) in the broker.
+    constexpr u32 ROUNDS = 20;
+    for (u32 i = 0; i < ROUNDS; ++i) run_short_elevated(5 + i);
+    const ULONGLONG end = GetTickCount64() + 5000;
+    do {
+        Sleep(50);
+        if (!hb || !GetProcessHandleCount(hb, &now)) break;
+    } while (now > base + 40 && GetTickCount64() < end);
+    CHECKF(now <= base + 40, "broker handles grew from %lu to %lu over %u exited sessions", base, now, ROUNDS);
+    CHECKF(find_broker_pid() == broker, "the broker was restarted while a session ran");
+    CHECK(pty_write(pa, "echo anchor-still\r", 18));
+    CHECK(wait_text(&anchor, "anchor-still"));
+    close_checked(pa, &anchor);
+    cap_free(&anchor);
+    CHECKF(hb && WaitForSingleObject(hb, 10000) == WAIT_OBJECT_0, "the broker outlived its sessions");
+    if (hb) CloseHandle(hb);
+}
+
+// ---- what children get: start directory, environment, program path --------------------------------------------
+
+static void user_profile(char* out, u32 cap) {
+    wchar_t w[MAX_PATH] = L"";
+    GetEnvironmentVariableW(L"USERPROFILE", w, MAX_PATH);
+    utf8_from_wide(out, cap, w);
+}
+
+TEST(test_pty_default_dir, "pty: no start directory -> %USERPROFILE%, not this process's directory") {
+    char profile[MAX_PATH * 3];
+    user_profile(profile, sizeof(profile));
+    wchar_t old_cwd[MAX_PATH];
+    GetCurrentDirectoryW(MAX_PATH, old_cwd);
+    wchar_t sys[MAX_PATH];
+    GetSystemDirectoryW(sys, MAX_PATH);
+    SetCurrentDirectoryW(sys);      // somewhere that is not the profile
+    SetEnvironmentVariableW(L"NODE_OPTIONS", L"--from-base");
+    Capture c;
+    cap_init(&c);
+    Pty* p = spawn(&c, "cmd.exe /c echo [%NODE_OPTIONS%] & cd");
+    SetCurrentDirectoryW(old_cwd);
+    SetEnvironmentVariableW(L"NODE_OPTIONS", nullptr);
+    CHECK(wait_exit(&c));
+    CHECKF(cap_contains(&c, profile), "child didn't start in '%s'", profile);
+    // Not elevated: the environment is left alone.
+    if (!pty_process_elevated()) CHECK(cap_contains(&c, "[--from-base]"));
+    close_checked(p, &c);
+    cap_free(&c);
+}
+
+TEST(test_pty_cwd_program, "pty: a program in the current directory is not run by its bare name") {
+    wchar_t dir[MAX_PATH], exe[MAX_PATH], cmd_exe[MAX_PATH], old_cwd[MAX_PATH];
+    test_temp_path(L"cwdprog", dir, MAX_PATH);
+    CreateDirectoryW(dir, nullptr);
+    swprintf(exe, MAX_PATH, L"%s\\st-cwd-planted.exe", dir);
+    GetSystemDirectoryW(cmd_exe, MAX_PATH);
+    wcscat_s(cmd_exe, L"\\cmd.exe");
+    CHECK(CopyFileW(cmd_exe, exe, FALSE));
+    GetCurrentDirectoryW(MAX_PATH, old_cwd);
+    SetCurrentDirectoryW(dir);
+    Capture c;
+    cap_init(&c);
+    PtySpawn spec = { "st-cwd-planted.exe /c echo planted-ran", nullptr, nullptr, 80, 25, false };
+    char err[512] = "";
+    Pty* p = pty_spawn(&spec, cap_output, cap_exit, &c, err, sizeof(err));
+    SetCurrentDirectoryW(old_cwd);
+    CHECKF(!p && strstr(err, "st-cwd-planted"), "ran from the current directory (err '%s')", err);
+    if (p) close_checked(p, &c);
+    // The same program by its absolute path runs.
+    char exe8[MAX_PATH * 3], cmdline[MAX_PATH * 3 + 64];
+    utf8_from_wide(exe8, sizeof(exe8), exe);
+    snprintf(cmdline, sizeof(cmdline), "\"%s\" /c echo planted-ran", exe8);
+    Capture d;
+    cap_init(&d);
+    Pty* q = spawn(&d, cmdline);
+    CHECK(wait_text(&d, "planted-ran"));
+    CHECK(wait_exit(&d));
+    close_checked(q, &d);
+    cap_free(&c);
+    cap_free(&d);
+    DeleteFileW(exe);
+    RemoveDirectoryW(dir);
+}
+
+TEST(test_pty_broker_env, "pty: admin sessions: hardened environment, profile directory, quoted program path") {
+    if (pty_process_elevated()) return;
+    pty_test_broker_without_uac(test_gui_exe());
+    char profile[MAX_PATH * 3];
+    user_profile(profile, sizeof(profile));
+    // The test-mode broker inherits this environment, like the real one inherits HKCU\Environment.
+    SetEnvironmentVariableW(L"NODE_OPTIONS", L"--from-base");
+    SetEnvironmentVariableW(L"ST_KEEP_BASE", L"kept");
+    Capture a;
+    cap_init(&a);
+    Pty* pa = spawn(&a,
+                    "cmd.exe /c echo [%NODE_OPTIONS%][%ST_KEEP_BASE%] & echo [%BASH_ENV%][%Cor_Profiler_Path%][%ST_KEEP_EXTRA%]"
+                    " & echo [%NoDefaultCurrentDirectoryInExePath%] & cd",
+                    nullptr, "BASH_ENV=x\ncor_profiler_path=y\nST_KEEP_EXTRA=ok\n", true);
+    CHECK(wait_exit(&a) && a.exit_code == 0);
+    SetEnvironmentVariableW(L"NODE_OPTIONS", nullptr);
+    SetEnvironmentVariableW(L"ST_KEEP_BASE", nullptr);
+    CHECKF(cap_contains(&a, "[%NODE_OPTIONS%][kept]"), "NODE_OPTIONS reached an admin session");
+    CHECKF(cap_contains(&a, "[%BASH_ENV%][%Cor_Profiler_Path%][ok]"), "env extras not filtered");
+    CHECKF(cap_contains(&a, "[1]"), "NoDefaultCurrentDirectoryInExePath not set");
+    CHECKF(cap_contains(&a, profile), "admin session didn't start in '%s'", profile);
+    close_checked(pa, &a);
+    cap_free(&a);
+
+    // A program path with spaces must be quoted for an admin session; a normal one takes the longest match.
+    wchar_t dir[MAX_PATH], exe[MAX_PATH], cmd_exe[MAX_PATH];
+    test_temp_path(L"sp dir", dir, MAX_PATH);
+    CreateDirectoryW(dir, nullptr);
+    swprintf(exe, MAX_PATH, L"%s\\st-cmd.exe", dir);
+    GetSystemDirectoryW(cmd_exe, MAX_PATH);
+    wcscat_s(cmd_exe, L"\\cmd.exe");
+    CHECK(CopyFileW(cmd_exe, exe, FALSE));
+    char exe8[MAX_PATH * 3], cmdline[MAX_PATH * 3 + 64];
+    utf8_from_wide(exe8, sizeof(exe8), exe);
+    snprintf(cmdline, sizeof(cmdline), "%s /c echo spaced-ran", exe8);
+    Capture b;
+    cap_init(&b);
+    Pty* pb = spawn(&b, cmdline, nullptr, nullptr, true);
+    CHECK(wait_exit(&b));
+    CHECKF(b.exit_code == 0xFFFFFFFF && strstr(b.error, "quote the program path"), "error '%s'", b.error);
+    close_checked(pb, &b);
+    cap_free(&b);
+    Capture d;
+    cap_init(&d);
+    Pty* pd = spawn(&d, cmdline);
+    CHECK(wait_text(&d, "spaced-ran") && wait_exit(&d));
+    close_checked(pd, &d);
+    cap_free(&d);
+    snprintf(cmdline, sizeof(cmdline), "\"%s\" /c echo quoted-ran", exe8);
+    Capture e;
+    cap_init(&e);
+    Pty* pe = spawn(&e, cmdline, nullptr, nullptr, true);
+    CHECK(wait_text(&e, "quoted-ran") && wait_exit(&e) && e.exit_code == 0);
+    close_checked(pe, &e);
+    cap_free(&e);
+    DeleteFileW(exe);
+    RemoveDirectoryW(dir);
+    CHECKF(wait_no_broker(), "the broker outlived its sessions");
 }
