@@ -70,7 +70,8 @@ Tab* tabs_find(u32 id);                 // by Tab.id; null when closed
 bool tab_is_live(const Tab* t);
 
 // Tab bar UI (tabbar.cpp), drawn by main_gui inside its full-window ImGui window. Added by agent D.
-void tabbar_draw();                 // tab strip + "+" (new-tab dropdown) / "⚙" + tab context menu / rename popups
+void tabbar_draw();                 // the title row: tabs + "+" (new-tab dropdown) / "⚙" / caption buttons + tab
+                                    // context menu / rename popups
 void tabbar_draw_overlays();        // transient notices (e.g. "Bookmarked …"), bottom right
 void tabbar_open_newtab_menu();     // opens the "+" dropdown (dev flag --open menu)
 void tabbar_open_context_menu();    // opens the active tab's context menu (dev flag --open tabmenu)

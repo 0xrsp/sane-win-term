@@ -125,7 +125,6 @@ static void to_rgb(u32 hex, f32 out[3]) {
     out[2] = c.z;
 }
 void theme_bg_rgb(f32 out[3]) { to_rgb(THEMES[s_cur].page, out); }
-void theme_text_rgb(f32 out[3]) { to_rgb(THEMES[s_cur].text, out); }
 f32 theme_scale() { return s_scale; }
 
 // ---- fonts ---------------------------------------------------------------------------------------------

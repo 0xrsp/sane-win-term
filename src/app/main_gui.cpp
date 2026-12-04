@@ -1,5 +1,6 @@
-// GUI entry: Win32 window + D3D11 swapchain + Dear ImGui loop, idle when nothing happens, keyboard routing to the
-// terminal (DESIGN.md §8), dev flags (§9). Modeled on peregrine-decomp src/app/main_gui.cpp.
+// GUI entry: Win32 window (own title bar: titlebar.cpp) + D3D11 swapchain + Dear ImGui loop, idle when nothing
+// happens, keyboard routing to the terminal (DESIGN.md §8), dev flags (§9). Modeled on peregrine-decomp
+// src/app/main_gui.cpp.
 #include "app/app.h"
 #include "app/hotkeys.h"
 #include "app/newtab_ui.h"
@@ -7,6 +8,7 @@
 #include "app/tabs.h"
 #include "app/term_view.h"
 #include "app/theme.h"
+#include "app/titlebar.h"
 #include "core/str.h"
 #include "core/timer.h"
 #include "imgui.h"
@@ -61,6 +63,9 @@ struct DevFlags {
     u32 type_tab;               // Tab.id of the first tab
     char open[16];              // --open menu|dialog|settings
     u32 frames;
+    bool maximized;             // --maximized
+    char theme[32];             // --theme system|light|dark (overrides the config, not saved)
+    u32 extra_tabs;             // --tabs N: N more default tabs after the start-up tab
 };
 }  // namespace
 
@@ -169,18 +174,14 @@ static COLORREF to_colorref(const f32 c[3]) {
     return RGB((int)(c[0] * 255 + 0.5f), (int)(c[1] * 255 + 0.5f), (int)(c[2] * 255 + 0.5f));
 }
 
-// Title bar matching the app background and mode (Windows 11; silently ignored elsewhere), and the class brush
-// that fills the window before the first frame / while resizing.
-static void style_title_bar(HWND hwnd) {
+// DWM dark mode (window border, system menu) matching the theme, and the class brush that fills the window before
+// the first frame / while resizing. The caption is ours (titlebar.cpp).
+static void style_window(HWND hwnd) {
     const BOOL dark = theme_is_dark();
     DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
-    f32 bg[3], fg[3];
+    f32 bg[3];
     theme_bg_rgb(bg);
-    theme_text_rgb(fg);
-    const COLORREF caption = to_colorref(bg), text = to_colorref(fg);
-    DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, &caption, sizeof(caption));
-    DwmSetWindowAttribute(hwnd, DWMWA_TEXT_COLOR, &text, sizeof(text));
-    if (HBRUSH brush = CreateSolidBrush(caption)) {
+    if (HBRUSH brush = CreateSolidBrush(to_colorref(bg))) {
         HBRUSH old = (HBRUSH)SetClassLongPtrW(hwnd, GCLP_HBRBACKGROUND, (LONG_PTR)brush);
         if (old) DeleteObject(old);
     }
@@ -275,6 +276,19 @@ static bool initial_rect(RECT* r, bool* maximized) {
     r->right = r->left + w;
     r->bottom = r->top + h;
     return false;
+}
+
+// Dev (--maximized in a scripted run): the maximized state without activating the window, which SW_SHOWMAXIMIZED
+// would. Same geometry as Windows uses: the work area grown by the frame thickness on every side.
+static void show_maximized_inactive(HWND hwnd) {
+    MONITORINFO mi = { sizeof(mi) };
+    if (!GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi)) return;
+    const UINT dpi = GetDpiForWindow(hwnd);
+    const int f = GetSystemMetricsForDpi(SM_CXFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+    const RECT& w = mi.rcWork;
+    SetWindowLongPtrW(hwnd, GWL_STYLE, GetWindowLongPtrW(hwnd, GWL_STYLE) | WS_MAXIMIZE);
+    SetWindowPos(hwnd, nullptr, w.left - f, w.top - f, w.right - w.left + 2 * f, w.bottom - w.top + 2 * f,
+                 SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
 }
 
 static void save_config_now() {
@@ -453,6 +467,9 @@ static LRESULT WINAPI wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         ImGui::GetIO().AddMousePosEvent((f32)pt.x, (f32)pt.y);
     }
     if (ImGui_ImplWin32_WndProcHandler(hwnd, msg, wp, lp)) return true;
+    // Frame + caption (titlebar.cpp). ImGui's handler above already saw WM_NCMOUSEMOVE (mouse position, leave
+    // tracking); caption clicks never reach ImGui (it handles no WM_NC*BUTTON* messages).
+    if (LRESULT r; titlebar_wnd_proc(hwnd, msg, wp, lp, &r)) return r;
     switch (msg) {
         case WM_APP_WAKE:
             return 0;
@@ -494,6 +511,7 @@ static LRESULT WINAPI wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 static ImGuiWindow* s_main_window;
 
 static void draw_frame() {
+    titlebar_begin_frame();
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(vp->WorkPos);
     ImGui::SetNextWindowSize(vp->WorkSize);
@@ -509,7 +527,7 @@ static void draw_frame() {
     ImGui::PopStyleVar(3);
     s_main_window = ImGui::GetCurrentWindow();
 
-    tabbar_draw();
+    tabbar_draw();      // the title row
     Tab* t = tabs_active();
     if (t) {
         ImGui::SetCursorPosX(0.0f);
@@ -538,6 +556,7 @@ static void draw_frame() {
     } else if (s_dev.open[0]) {
         app_wake_in(0.05);      // the loop sleeps when idle
     }
+    titlebar_end_frame(s_main_window);
 
     // Who gets the keyboard until the next frame: the terminal when the main window (or its tab strip) is focused,
     // no popup / modal is open and no text field is active.
@@ -636,6 +655,13 @@ static void parse_args(int argc, wchar_t** argv, StartTab* st) {
             utf8_from_wide(st->dir, sizeof(st->dir), argv[++i]);
         } else if (!wcscmp(a, L"--open") && has_value) {
             utf8_from_wide(s_dev.open, sizeof(s_dev.open), argv[++i]);
+        } else if (!wcscmp(a, L"--maximized")) {
+            s_dev.maximized = true;
+        } else if (!wcscmp(a, L"--theme") && has_value) {
+            utf8_from_wide(s_dev.theme, sizeof(s_dev.theme), argv[++i]);
+        } else if (!wcscmp(a, L"--tabs") && has_value) {
+            const int n = _wtoi(argv[++i]);
+            s_dev.extra_tabs = n > 0 ? (u32)(n < (int)TAB_MAX ? n : (int)TAB_MAX) : 0;
         }
     }
     const f64 t0 = timer_now();
@@ -678,6 +704,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         if (s_ini_path[0]) config_load(&g_config, s_ini_path);
         else config_defaults(&g_config);
     }
+    if (s_dev.theme[0]) str_copy(g_config.theme, sizeof(g_config.theme), s_dev.theme);
     profiles_build(&g_profiles, &g_config);
     theme_set(g_config.theme);
     theme_take_change();
@@ -706,12 +733,17 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         MessageBoxW(nullptr, L"Failed to create a Direct3D 11 device.", L"sane-term", MB_ICONERROR);
         return 1;
     }
-    style_title_bar(s_hwnd);
+    style_window(s_hwnd);
+    titlebar_init(s_hwnd, s_dev.scripted);
+    if (s_dev.maximized) maximized = true;
     // A scripted run (--shot / --exit-after) doesn't take the focus from the user.
-    if (use_placement) {
+    if (s_dev.scripted && maximized) {
+        ShowWindow(s_hwnd, SW_SHOWNOACTIVATE);
+        show_maximized_inactive(s_hwnd);
+    } else if (use_placement || maximized) {
         WINDOWPLACEMENT wp = { sizeof(wp) };
         GetWindowPlacement(s_hwnd, &wp);
-        wp.rcNormalPosition = rect;
+        if (use_placement) wp.rcNormalPosition = rect;
         wp.showCmd = s_dev.scripted ? SW_SHOWNOACTIVATE : maximized ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;
         SetWindowPlacement(s_hwnd, &wp);
     } else {
@@ -729,6 +761,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     io.FontDefault = g_fonts.regular;
 
     open_start_tab(&start);
+    for (u32 i = 0; i < s_dev.extra_tabs; ++i) tabs_open_default();
     update_title();
 
     // Frame pacing: frames at vsync while there is user input (and for a second after it, for hover delays and
@@ -783,7 +816,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         s_gfx.occluded = false;
         if (s_dpi_changed || theme_take_change()) {
             theme_apply_style(s_dpi_scale);
-            style_title_bar(s_hwnd);
+            style_window(s_hwnd);
             s_dpi_changed = false;
         }
         if (s_gfx.resize_w && s_gfx.resize_h) {

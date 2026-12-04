@@ -1,5 +1,7 @@
 // Tab bar (DESIGN.md §8): tabs in tabs.cpp order, admin tabs tinted, drag to reorder, × / middle-click close, a
-// context menu per tab, and the trailing "+" (new-tab dropdown: pick the shell) and "⚙" (settings) buttons.
+// context menu per tab, and the trailing "+" (new-tab dropdown: pick the shell) and "⚙" (settings) buttons. It is
+// the window's title row (titlebar.h): every clickable item is published with titlebar_add_item for the hit test,
+// the rest of the row drags the window.
 //
 // The tab order lives in tabs.cpp. ImGui only keeps its own order for tabs it already knows, so it is overwritten
 // with ours every frame (before the tab bar lays out), and dragging is done here rather than by ImGui's Reorderable
@@ -11,6 +13,7 @@
 #include "app/settings_ui.h"
 #include "app/tabs.h"
 #include "app/theme.h"
+#include "app/titlebar.h"
 #include "core/str.h"
 #include "core/timer.h"
 #include "imgui.h"
@@ -246,19 +249,24 @@ static void newtab_menu() {
     }
 }
 
+// The title row (titlebar.h): [margin][tabs "+"][free: caption][⚙][_ □ ×]. Tabs are bottom-aligned, so the
+// selected one joins the terminal below; the space above them is caption too.
 void tabbar_draw() {
     const f32 sc = theme_scale();
-    const f32 margin = floorf(6.0f * sc), top = floorf(5.0f * sc);
-    const f32 strip_h = ImGui::GetFrameHeight() + floorf(1.0f * sc) + 1.0f;
-    const ImVec2 avail = ImGui::GetContentRegionAvail();
-    const f32 gear_w = floorf(ImGui::GetFrameHeight() * 1.25f), gap = floorf(4.0f * sc);
-    ImGui::SetCursorPos(ImVec2(margin, top));
+    const f32 row_h = titlebar_height(), width = ImGui::GetWindowWidth(), fs = ImGui::GetFontSize();
+    const f32 margin = floorf(8.0f * sc), drag_min = floorf(32.0f * sc), gear_w = roundf(40.0f * sc);
+    const f32 pad_y = fmaxf(floorf(2.0f * sc), floorf((row_h - floorf(6.0f * sc) - fs) * 0.5f));
+    const f32 tab_h = fs + pad_y * 2.0f, strip_y = row_h - tab_h;
+    const f32 gear_x = width - titlebar_buttons_width() - gear_w;
+    const bool dim_all = !app_window_active();      // the row dims while the window is inactive
+    ImGui::SetCursorPos(ImVec2(margin, strip_y));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-    ImGui::BeginChild("##strip", ImVec2(avail.x - margin * 2.0f - gear_w - gap, strip_h), ImGuiChildFlags_None,
+    ImGui::BeginChild("##strip", ImVec2(fmaxf(1.0f, gear_x - drag_min - margin), tab_h), ImGuiChildFlags_None,
                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground);
     ImGui::PopStyleVar();
 
     const ImGuiTabBarFlags bar_flags = ImGuiTabBarFlags_FittingPolicyMixed | ImGuiTabBarFlags_DrawSelectedOverline;
+    ImGui::PushStyleVarY(ImGuiStyleVar_FramePadding, pad_y);      // the tab height
     if (ImGui::BeginTabBar("##tabs", bar_flags)) {
         ImGuiTabBar* tb = ImGui::GetCurrentTabBar();
         const u32 n = tabs_count();
@@ -277,27 +285,28 @@ void tabbar_draw() {
         }
         if (s_bar.force_id && (!tabs_find(s_bar.force_id) || ++s_bar.force_frames > 6)) s_bar.force_id = 0;
 
-        const f32 fs = ImGui::GetFontSize();
         const ImGuiStyle& st = ImGui::GetStyle();
         const f32 max_w = floorf(fs * 16.0f);
         Tab *picked = nullptr, *close = nullptr, *move = nullptr;
         i32 move_to = 0;
+        f32 items_x1 = tb->BarRect.Min.x;        // right end of the clickable part of the bar
         s_bar.cur_count = 0;
         for (u32 i = 0; i < n; ++i) {
             Tab* t = tabs_at(i);
             const u32 state = t->state.load();
             const bool dead = state == TAB_EXITED || state == TAB_FAILED;
             if (t->admin) push_admin_colors();
-            if (dead) ImGui::PushStyleColor(ImGuiCol_Text, g_pal.on_surface_variant);
+            if (dead || dim_all) ImGui::PushStyleColor(ImGuiCol_Text, g_pal.on_surface_variant);
             const f32 w = ImGui::CalcTextSize(labels[i], nullptr, true).x + st.FramePadding.x * 2.0f + fs + st.ItemInnerSpacing.x;
             if (w > max_w) ImGui::SetNextItemWidth(max_w);
             bool open = true;
             const ImGuiTabItemFlags flags = ImGuiTabItemFlags_NoTooltip | (t->id == s_bar.force_id ? ImGuiTabItemFlags_SetSelected : 0);
             const bool selected = ImGui::BeginTabItem(labels[i], &open, flags);
-            if (dead) ImGui::PopStyleColor();
+            if (dead || dim_all) ImGui::PopStyleColor();
             if (t->admin) ImGui::PopStyleColor(ADMIN_COLORS);
             if (s_bar.cur_count < TAB_MAX)
                 s_bar.cur[s_bar.cur_count++] = { t->id, ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().x };
+            items_x1 = fmaxf(items_x1, ImGui::GetItemRectMax().x);
             tab_tooltip(t);
             drag_reorder(t, i, n, &move, &move_to);
             if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
@@ -313,12 +322,19 @@ void tabbar_draw() {
         }
 
         char keys[32], tip[64];
-        // "+" picks the shell; the default shell (startup tab) opens with the hotkey.
+        // "+" picks the shell; the default shell (startup tab) opens with the hotkey. Trailing: right after the tabs,
+        // or at the right end of the bar once they overflow.
+        if (dim_all) ImGui::PushStyleColor(ImGuiCol_Text, g_pal.on_surface_variant);
         if (ImGui::TabItemButton("+", ImGuiTabItemFlags_Trailing | ImGuiTabItemFlags_NoTooltip)) s_bar.open_menu = true;
+        if (dim_all) ImGui::PopStyleColor();
         s_bar.menu_anchor = ImVec2(ImGui::GetItemRectMax().x, ImGui::GetItemRectMax().y);
         s_bar.menu_left = ImGui::GetItemRectMin().x;
+        items_x1 = fmaxf(items_x1, ImGui::GetItemRectMax().x);
         snprintf(tip, sizeof(tip), "New tab (%s: default shell)", hotkey_name(ACMD_NEW_TAB, keys, sizeof(keys)));
         theme_help(tip);
+        // Tabs, "+" and (when the tabs overflow) the scroll arrows take clicks; the rest of the row drags the window.
+        if (tb->ScrollButtonEnabled) items_x1 = tb->BarRect.Max.x;
+        titlebar_add_item(ImVec2(tb->BarRect.Min.x, tb->BarRect.Min.y), ImVec2(fminf(items_x1, tb->BarRect.Max.x), row_h));
         ImGui::EndTabBar();
 
         memcpy(s_bar.prev, s_bar.cur, sizeof(TabRect) * s_bar.cur_count);
@@ -328,26 +344,32 @@ void tabbar_draw() {
         if (close) tabs_close(close);       // closing the active tab: its neighbor gets forced next frame
         else s_bar.seen_active_id = tabs_active() ? tabs_active()->id : 0;
     }
+    ImGui::PopStyleVar();
 
     newtab_menu();
     context_menu();
     rename_popup();
     ImGui::EndChild();
 
-    // Settings, at the right end of the strip (a frameless button with a larger glyph).
-    ImGui::SameLine(0.0f, gap);
+    // Settings, left of the caption buttons: a flat full-height button like them, with a larger glyph.
+    ImGui::SetCursorPos(ImVec2(gear_x, 0.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
-    const f32 gear_h = ImGui::GetFrameHeight();
+    if (dim_all) ImGui::PushStyleColor(ImGuiCol_Text, g_pal.on_surface_variant);
     ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.35f);
-    const bool gear = ImGui::Button("\xE2\x9A\x99##settings", ImVec2(gear_w, gear_h));
+    const bool gear = ImGui::Button("\xE2\x9A\x99##settings", ImVec2(gear_w, row_h));
     ImGui::PopFont();
-    ImGui::PopStyleVar(2);
+    if (dim_all) ImGui::PopStyleColor();
+    ImGui::PopStyleVar(3);
+    titlebar_add_item(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
     if (gear) settings_ui_open(SETTINGS_GENERAL);
     char keys[32], tip[64];
     snprintf(tip, sizeof(tip), "Settings (%s)", hotkey_name(ACMD_SETTINGS, keys, sizeof(keys)));
     theme_help(tip);
-    ImGui::SetCursorPos(ImVec2(0.0f, top + strip_h));
+
+    titlebar_draw(ImGui::GetWindowDrawList());
+    ImGui::SetCursorPos(ImVec2(0.0f, row_h));
 }
 
 void tabbar_draw_overlays() {

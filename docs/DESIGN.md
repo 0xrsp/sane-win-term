@@ -164,10 +164,21 @@ Env=PYTHONUTF8=1
 
 ## 8. GUI (`src/app`)
 
-- Window: standard caption (DWM dark mode + caption color from the theme), no menu bar, title
-  `<active tab title> - sane-term` (`Administrator: ` prefix when elevated). Top row = ImGui tab bar (drag to
-  reorder, middle-click / × closes, admin tabs tinted with the error color and labeled "Admin"), then `+` (new-tab
-  dropdown) after the tabs, `⚙` (settings) at the right end. The rest is the active tab's terminal.
+- Window: `WS_OVERLAPPEDWINDOW` with our own title bar (`app/titlebar.cpp`): `WM_NCCALCSIZE` removes only the
+  caption (DefWindowProc's left / right / bottom frame kept; inset by the frame thickness at the top when maximized),
+  so snap, animations, the taskbar and DWM dark mode / rounded corners / border stay native. One row at the top,
+  32 px at 100 % (DPI-scaled): ImGui tab bar (bottom-aligned; drag to reorder, middle-click / × closes, admin tabs
+  tinted with the error color and labeled "Admin"), `+` (new-tab dropdown) right after the tabs, free space, `⚙`
+  (settings), then our minimize / maximize-restore / close buttons (46 px each, drawn with ImDrawList; close hover
+  #C42B1C). The row dims while the window is inactive; a 1 px top line in the border color when not maximized.
+  `WM_NCHITTEST`: top band (frame thickness, not maximized) → `HTTOP*`; caption buttons → `HTMINBUTTON` /
+  `HTMAXBUTTON` (Windows 11 Snap Layouts flyout) / `HTCLOSE`; clickable items the UI published last frame (tabs,
+  `+`, tab-bar scroll arrows, `⚙`) and ImGui windows reaching into the row (popups, settings) → `HTCLIENT`; the
+  rest of the row → `HTCAPTION` (drag, double-click maximize, right-click system menu, Aero Snap from
+  DefWindowProc). The caption buttons' hover / press come from `WM_NCMOUSEMOVE` / `WM_NCLBUTTON*` /
+  `WM_NCMOUSELEAVE`; DefWindowProc never sees a click on them. A click on the caption closes open ImGui popups.
+  Window text (taskbar, Alt+Tab): `<active tab title> - sane-term` (`Administrator: ` prefix when elevated). The
+  rest of the window is the active tab's terminal.
 - The default shell / admin / directory are only used for the start-up tab and the new-tab hotkey (Ctrl+Shift+T);
   `+` always asks which shell. Its dropdown: *Open in* combo on top (Default directory, the bookmarks, *Browse…*;
   reset to the default each time it opens), then one row per profile — click the name to open it, its **Admin**
@@ -210,8 +221,11 @@ Env=PYTHONUTF8=1
   the first tab once it runs; `\r`, `\n`, `\e`, `\t` escapes), `--shot <file.png> [--after <ms>]` (PrintWindow of the
   app window only), `--exit-after <ms>`, `--profile <id> [--admin] [--dir <path>]` (initial tab instead of the
   defaults; also the user-facing command line), `--open menu|dialog|settings|tabmenu` (opens the `+` dropdown, the New
-  tab dialog, the settings or the active tab's context menu on the third frame, for screenshots). `--shot` /
-  `--exit-after` runs show the window without activating it and ignore real mouse / keyboard input.
+  tab dialog, the settings or the active tab's context menu on the third frame, for screenshots), `--maximized`
+  (start maximized; in a scripted run the maximized geometry is applied without activating the window),
+  `--theme system|light|dark` (overrides the config's theme, not saved), `--tabs N` (N more default tabs after the
+  start-up one). `--shot` / `--exit-after` runs show the window without activating it and ignore real mouse /
+  keyboard input (the caption buttons don't react; their area hit-tests as client).
 
 ## 10. Decision log
 
@@ -234,6 +248,12 @@ Env=PYTHONUTF8=1
 8. Each local pty session has a writer thread with a queue (≤ 32 MiB): `pty_write` never blocks, even when the
    child doesn't read its input or when called from inside `on_output`.
 9. Cursor blink stops 30 s after the last input (cursor stays solid) so an idle window draws nothing.
+10. Own title bar instead of the system caption + a separate tab strip (~61 px at 100 %: 31 px caption + 30 px
+    strip → one 32 px row, like Windows Terminal). Standard custom-frame technique (`WM_NCCALCSIZE` /
+    `WM_NCHITTEST` on a `WS_OVERLAPPEDWINDOW`) rather than `WS_POPUP` or `DwmExtendFrameIntoClientArea`, so snap,
+    animations, Snap Layouts and the DWM frame stay native. The hit test reads rects the UI published in the last
+    frame, so it matches what is on screen. The top 1 px border is drawn by us (the client area now reaches the
+    window top); where DWM draws its own border there, it simply covers ours.
 
 ## 11. Implementation notes (Phase 1 interpretations)
 

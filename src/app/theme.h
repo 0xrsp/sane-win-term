@@ -33,8 +33,7 @@ void theme_set(const char* id);         // unknown → "system"; takes effect be
 bool theme_take_change();               // true once after the effective theme changed
 void theme_system_changed();            // WM_SETTINGCHANGE "ImmersiveColorSet"
 bool theme_is_dark();
-void theme_bg_rgb(f32 out[3]);          // page color (clear color / title bar)
-void theme_text_rgb(f32 out[3]);        // title bar text
+void theme_bg_rgb(f32 out[3]);          // page color (clear color / window class brush)
 void theme_help(const char* text);      // tooltip for the item just drawn
 
 // Added by agent D:
