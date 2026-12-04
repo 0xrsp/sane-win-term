@@ -30,13 +30,14 @@ resize, scrollback, selection, settings persistence. Fix or hand back integratio
 ## Acceptance (end of Phase 2)
 
 Verified by the orchestrator with `--shot` screenshots (Phase 2): start-up tab with no config (cmd in
-`%USERPROFILE%`) and from an ini (Git Bash in its default dir), the `▾` menu (every profile × Admin), the New tab
+`%USERPROFILE%`) and from an ini (Git Bash in its default dir), the `+` dropdown (every profile × Admin), the New tab
 dialog, the settings window, vim and less in Git Bash, WSL with `--cd`, colors / box drawing / CJK, ini round trip
 with bookmarks. Not verifiable by scripts (real keyboard / mouse input is ignored in scripted runs, and UAC must never
 be triggered by automation) — manual check by the user:
 
 - [x] First start: one tab, default shell (cmd) in `%USERPROFILE%`.
-- [x] New tab menu lists cmd / Windows PowerShell / PowerShell 7 / Git Bash / WSL (when present), each also as Admin, each with Default dir + bookmarks + Browse.
+- [x] `+` dropdown lists cmd / Windows PowerShell / PowerShell 7 / Git Bash / WSL (when present), each with an Admin button, and an *Open in* picker (default dir, bookmarks, Browse). *(clicking manual)*
+- [ ] Own title bar: drag, double-click maximize, system menu, Snap Layouts on maximize, top-edge resize, caption buttons, multi-monitor DPI. *(manual)*
 - [ ] Admin tab: one UAC prompt per run, tab labeled and tinted; declining shows an error, nothing crashes. *(manual)*
 - [ ] Settings: default shell, default admin, default directory, bookmarks (add / edit / remove / reorder / "add current"), custom profiles, font size, scheme, theme, scrollback, close-on-exit. Saved to the ini and restored. *(load / save verified; editing manual)*
 - [ ] Typing, arrows, history, Ctrl+C, tab completion work in cmd, PowerShell (PSReadLine colors), Git Bash; `vim` and `less` render correctly and restore the screen; `htop` in WSL. *(rendering verified; real keys manual)*
@@ -58,4 +59,7 @@ be triggered by automation) — manual check by the user:
 - Redraw during an interactive window resize (the modal size loop blocks the main loop; render from `WM_SIZE` /
   a timer while `WM_ENTERSIZEMOVE` … `WM_EXITSIZEMOVE`).
 - App icon (generated `.ico` in `gui.rc`).
+- Maximized window vs an auto-hide taskbar (leave a 2 px edge so it can slide in, as Windows Terminal does).
+- WSL is listed whenever `wsl.exe` exists, even with no distro installed (check `wsl -l -q`, off the UI thread).
+- Selection isn't cleared when new output overwrites it; middle-click paste outside mouse mode.
 - Confirm before closing the window / a tab while a child process is still running (optional setting).
