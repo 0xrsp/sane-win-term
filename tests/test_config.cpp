@@ -19,6 +19,7 @@ TEST(test_config_defaults, "config: defaults") {
     CHECK(!c.default_admin);
     CHECK(c.default_dir[0] == 0);
     CHECK(c.font_size == 15.0f);
+    CHECK(c.ui_scale == 1.0f);
     CHECK(!strcmp(c.scheme, "campbell"));
     CHECK(!strcmp(c.theme, "system"));
     CHECK(c.scrollback == 10000);
@@ -69,6 +70,7 @@ static void fill_config(Config* c) {
     c->default_admin = true;
     str_copy(c->default_dir, sizeof(c->default_dir), "%USERPROFILE%\\Donn\xC3\xA9" "es");
     c->font_size = 13.5f;
+    c->ui_scale = 1.25f;
     str_copy(c->scheme, sizeof(c->scheme), "one-half-dark");
     str_copy(c->theme, sizeof(c->theme), "dark");
     c->scrollback = 2500;
@@ -138,6 +140,10 @@ TEST(test_config_invalid, "config: invalid values keep the old value") {
               "Scrollback=lots\n"
               "FontSize=big\n"
               "FontSize=12px\n"
+              "UiScale=\n"
+              "UiScale=large\n"
+              "UiScale=125%\n"
+              "UiScale=nan\n"
               "Scheme=\n"
               "Theme=   ; nothing\n"
               "CopyOnSelect=2\n"
@@ -167,6 +173,38 @@ TEST(test_config_clamp, "config: clamping") {
     CHECK(c.font_size == 72.0f && c.scrollback == 0);
     parse_str(&c, "[General]\nFontSize=11.25\nScrollback=0\n");
     CHECK(c.font_size == 11.25f && c.scrollback == 0);
+
+    // Interface zoom: 75 %..200 %, whole percent.
+    parse_str(&c, "[General]\nUiScale=0.5\n");
+    CHECK(c.ui_scale == 0.75f);
+    parse_str(&c, "[General]\nUiScale=3\n");
+    CHECK(c.ui_scale == 2.0f);
+    parse_str(&c, "[General]\nUiScale=-1\n");
+    CHECK(c.ui_scale == 0.75f);
+    parse_str(&c, "[General]\nUiScale=1.5\n");
+    CHECK(c.ui_scale == 1.5f);
+    parse_str(&c, "[General]\nUiScale=1.104\n");
+    CHECKF(c.ui_scale == 1.1f, "ui_scale %f", (double)c.ui_scale);
+    parse_str(&c, "[General]\nUiScale=0.90\n");
+    CHECK(c.ui_scale == 0.9f);
+
+    // Two decimals in the file, and every value the UI offers reads back exactly.
+    const f32 zooms[] = { 0.75f, 0.9f, 1.0f, 1.1f, 1.25f, 1.5f, 1.75f, 2.0f };
+    for (f32 z : zooms) {
+        Config a, b;
+        config_defaults(&a);
+        a.ui_scale = z;
+        Vec<char> text = {};
+        CHECK(config_write(&a, &text));
+        parse_str(&b, text.data);
+        CHECKF(configs_equal(&a, &b), "ui_scale %f", (double)z);
+        vec_free(&text);
+    }
+    config_defaults(&c);
+    Vec<char> text = {};
+    CHECK(config_write(&c, &text));
+    CHECK(strstr(text.data, "\r\nUiScale=1.00\r\n") != nullptr);
+    vec_free(&text);
 }
 
 TEST(test_config_syntax, "config: comments, BOM, CRLF, case, spaces") {

@@ -10,6 +10,7 @@ void config_defaults(Config* c) {
     c->default_admin = false;
     c->default_dir[0] = 0;
     c->font_size = 15.0f;
+    c->ui_scale = 1.0f;
     str_copy(c->scheme, sizeof(c->scheme), "campbell");
     str_copy(c->theme, sizeof(c->theme), "system");
     c->scrollback = 10000;

@@ -41,6 +41,9 @@ struct StartupBackup {
 
 const char* const PAGE_NAMES[] = { "General", "Startup", "Bookmarks", "Profiles", "Appearance" };
 
+// Interface zoom presets (Appearance), in percent.
+const i32 UI_ZOOMS[] = { 75, 90, 100, 110, 125, 150, 175, 200 };
+
 const char* const CLOSE_LABELS[] = {
     "Close the tab",
     "Close the tab if the shell exited cleanly",
@@ -73,6 +76,8 @@ static DirCheck s_dir_checks[DIR_SLOT_COUNT];
 static char s_bookmark_status[160];
 static char s_startup_status[160];
 static StartupBackup s_startup_backup;
+static ImVec2 s_win_pos, s_win_size;    // the window's rect and the UI scale it was drawn at (0 = never drawn)
+static f32 s_win_scale;
 
 static_assert(ARRAY_COUNT(PAGE_NAMES) == SETTINGS_APPEARANCE + 1, "one name per SettingsPage");
 
@@ -121,17 +126,27 @@ static void colored_wrapped(ImVec4 col, const char* text) {
     ImGui::PopStyleColor();
 }
 
-// Width of the form label column, the same on every page.
-static f32 label_width() { return floorf(ImGui::GetFontSize() * 10.5f); }
+// Width of the form label column, the same on every page; 0 = labels stacked above their widgets, when the page is
+// too narrow for both columns (a small window at a large interface zoom).
+static f32 label_width() {
+    const f32 fs = ImGui::GetFontSize(), w = floorf(fs * 10.5f);
+    return ImGui::GetContentRegionAvail().x >= w + fs * 14.0f ? w : 0.0f;
+}
 
-// "Label" in the left column of a form row; the widget follows at x = label_w.
+// "Label" in the left column of a form row; the widget follows at x = label_w (stacked: on the next line).
 static void row_label(const char* label, f32 label_w) {
+    if (label_w <= 0.0f) {
+        ImGui::TextUnformatted(label);
+        return;
+    }
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(label);
     ImGui::SameLine(label_w);
 }
 
-static void row_indent(f32 label_w) { ImGui::SetCursorPosX(label_w); }
+static void row_indent(f32 label_w) {
+    if (label_w > 0.0f) ImGui::SetCursorPosX(label_w);
+}
 
 static bool dir_exists_cached(u32 slot, const char* raw, char* resolved, u32 cap) {
     config_resolve_dir(raw, resolved, cap);
@@ -800,6 +815,35 @@ static void draw_appearance() {
         changed();
     }
 
+    // Interface zoom: presets in a compact combo (8 options are too many for a segmented control).
+    row_label("Interface zoom", label_w);
+    const i32 pct = (i32)(g_config.ui_scale * 100.0f + 0.5f);
+    char preview[16];
+    snprintf(preview, sizeof(preview), "%d %%", pct);
+    ImGui::SetNextItemWidth(floorf(fs * 7.0f));
+    if (ui_combo("##ui_zoom", preview, ImGuiComboFlags_HeightLarge)) {
+        for (u32 i = 0; i < ARRAY_COUNT(UI_ZOOMS); ++i) {
+            char label[16];
+            snprintf(label, sizeof(label), "%d %%", UI_ZOOMS[i]);
+            if (ui_item(label, UI_ZOOMS[i] == pct)) {
+                g_config.ui_scale = (f32)UI_ZOOMS[i] / 100.0f;
+                changed();
+            }
+            if (UI_ZOOMS[i] == pct) ImGui::SetItemDefaultFocus();
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::SameLine(0.0f, fs);
+    ImGui::BeginDisabled(pct == 100);
+    if (ImGui::Button("Reset##ui_zoom")) {
+        g_config.ui_scale = 1.0f;
+        changed();
+    }
+    ImGui::EndDisabled();
+    row_indent(label_w);
+    hint_text("Scales the title bar, tabs, menus, this window and dialogs. The terminal text keeps its own font size "
+              "(below).");
+
     ui_section("Terminal");
     const ColorScheme* cur = scheme_find(g_config.scheme);
     row_label("Color scheme", label_w);
@@ -876,10 +920,24 @@ void settings_ui_draw() {
     if (!s_open) return;
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     const f32 margin = ui_px(24.0f);
-    ImGui::SetNextWindowSize(ImVec2(fminf(ui_px(800.0f), vp->WorkSize.x - margin * 2.0f), fminf(ui_px(560.0f), vp->WorkSize.y - margin * 3.0f)),
-                             ImGuiCond_FirstUseEver);
+    const ImVec2 max_size(fmaxf(1.0f, vp->WorkSize.x - margin * 2.0f), fmaxf(1.0f, vp->WorkSize.y - margin * 3.0f));
+    ImGui::SetNextWindowSize(ImVec2(fminf(ui_px(800.0f), max_size.x), fminf(ui_px(560.0f), max_size.y)), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSizeConstraints(ImVec2(ui_px(560.0f), ui_px(360.0f)), ImVec2(FLT_MAX, FLT_MAX));
+    const ImVec2 min_size(fminf(ui_px(560.0f), max_size.x), fminf(ui_px(360.0f), max_size.y));
+    ImGui::SetNextWindowSizeConstraints(min_size, ImVec2(FLT_MAX, FLT_MAX));
+    // The UI scale (DPI or interface zoom) changed since the window was last drawn: scale it by the same factor
+    // around its center, kept inside the main window.
+    const f32 scale = theme_scale();
+    if (s_win_scale > 0.0f && scale != s_win_scale) {
+        const f32 k = scale / s_win_scale;
+        const ImVec2 size(fminf(fmaxf(roundf(s_win_size.x * k), min_size.x), max_size.x),
+                          fminf(fmaxf(roundf(s_win_size.y * k), min_size.y), max_size.y));
+        const ImVec2 c(s_win_pos.x + s_win_size.x * 0.5f, s_win_pos.y + s_win_size.y * 0.5f);
+        const f32 x1 = vp->WorkPos.x + vp->WorkSize.x - size.x, y1 = vp->WorkPos.y + vp->WorkSize.y - size.y;
+        const ImVec2 pos(roundf(fmaxf(vp->WorkPos.x, fminf(c.x - size.x * 0.5f, x1))), roundf(fmaxf(vp->WorkPos.y, fminf(c.y - size.y * 0.5f, y1))));
+        ImGui::SetNextWindowSize(size, ImGuiCond_Always);
+        ImGui::SetNextWindowPos(pos, ImGuiCond_Always);
+    }
     if (s_focus_next) {
         ImGui::SetNextWindowFocus();
         s_focus_next = false;
@@ -890,6 +948,9 @@ void settings_ui_draw() {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
     const bool visible = ImGui::Begin("Settings", nullptr, flags);
     ImGui::PopStyleVar();
+    s_win_pos = ImGui::GetWindowPos();
+    s_win_size = ImGui::GetWindowSize();
+    s_win_scale = scale;
     if (visible) {
         s_has_focus = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
         // Esc closes the window, unless it was meant for a text field or a popup (combo) that was open.
@@ -903,7 +964,9 @@ void settings_ui_draw() {
 
         const f32 body_y = ImGui::GetCursorPosY(), body_h = fmaxf(1.0f, win.y - body_y - gap);
         ImGui::SetCursorPos(ImVec2(gap, body_y));
-        if (ImGui::BeginChild("##settings_nav", ImVec2(ui_px(176.0f), body_h), ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground)) {
+        // The sidebar gives up width first when the window is small for the UI scale (large interface zoom).
+        const f32 nav_w = roundf(fminf(ui_px(176.0f), fmaxf(win.x * 0.2f, ImGui::GetFontSize() * 7.5f)));
+        if (ImGui::BeginChild("##settings_nav", ImVec2(nav_w, body_h), ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground)) {
             for (u8 i = 0; i < ARRAY_COUNT(PAGE_NAMES); ++i)
                 if (ui_nav_item(PAGE_NAMES[i], s_page == i)) s_page = i;
         }

@@ -15,6 +15,9 @@ ImU32 ui_col(ImVec4 c);                 // with the style alpha (dims inside Beg
 // An icon centered on `center` (snapped to the pixel grid), `size` = its box edge.
 void ui_icon(ImDrawList* dl, UiIcon icon, ImVec2 center, f32 size, ImU32 col);
 void ui_check_mark(ImDrawList* dl, ImVec2 center, f32 size, ImU32 col);
+// Glyph `cp` of the system icon font (g_fonts.icons) at `px` pixels (rounded to whole pixels), its em box centered
+// on `center` and snapped to the pixel grid. Returns false (nothing drawn) when the font or the glyph is missing.
+bool ui_font_icon(ImDrawList* dl, u32 cp, ImVec2 center, f32 px, ImU32 col);
 
 // ---- widgets -----------------------------------------------------------------------------------------------
 

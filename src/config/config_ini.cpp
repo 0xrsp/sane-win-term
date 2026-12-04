@@ -193,6 +193,9 @@ static void parse_general(Config* c, Span key, Span raw) {
         if (parse_int(v, &n)) c->scrollback = (u32)(n < 0 ? 0 : n > 100000 ? 100000 : n);
     } else if (span_ieq(key, "FontSize")) {
         if (parse_float(v, &f)) c->font_size = f < 6.0f ? 6.0f : f > 72.0f ? 72.0f : f;
+    } else if (span_ieq(key, "UiScale")) {
+        // Whole percent (the file holds two decimals), clamped to 75 %..200 %.
+        if (parse_float(v, &f)) c->ui_scale = f < 0.75f ? 0.75f : f > 2.0f ? 2.0f : (f32)((i64)(f * 100.0f + 0.5f) / 100.0);
     } else if (span_ieq(key, "Scheme")) {
         if (v.n) span_copy(c->scheme, sizeof(c->scheme), v);
     } else if (span_ieq(key, "Theme")) {
@@ -336,6 +339,8 @@ bool config_write(const Config* c, Vec<char>* out) {
     ok = ok && put_kv(out, "Scrollback", num, false);
     format_float(c->font_size, num, sizeof(num));
     ok = ok && put_kv(out, "FontSize", num, false);
+    snprintf(num, sizeof(num), "%.2f", (f64)c->ui_scale);
+    ok = ok && put_kv(out, "UiScale", num, false);
     ok = ok && put_kv(out, "Scheme", c->scheme, false);
     ok = ok && put_kv(out, "Theme", c->theme, false);
     ok = ok && put_kv(out, "CopyOnSelect", c->copy_on_select ? "1" : "0", false);

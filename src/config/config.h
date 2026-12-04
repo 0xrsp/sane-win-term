@@ -49,6 +49,7 @@ struct Config {
 
     // Look / behavior
     f32 font_size;                      // points at 96 DPI, [6, 72]
+    f32 ui_scale;                       // interface zoom (title row, menus, settings), [0.75, 2]; not the terminal text
     char scheme[32];                    // terminal color scheme id (app/schemes.h)
     char theme[32];                     // UI theme id (app/theme.h): "system", "dark", "light"
     u32 scrollback;                     // lines, [0, 100000]

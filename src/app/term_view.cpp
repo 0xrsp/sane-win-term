@@ -723,8 +723,11 @@ void term_view_draw(Tab* tab, bool focused) {
         }
     }
 
+    // The terminal font follows the DPI only, not the interface zoom: PushFont sizes are multiplied by the style's
+    // chrome scale (theme_scale() = DPI × zoom), so ask for the DPI-scaled pixel size divided by it.
     const f32 size = g_config.font_size >= 4.0f ? g_config.font_size : 15.0f;
-    ImGui::PushFont(g_fonts.mono, size);
+    const f32 dpi = app_dpi_scale() > 0.0f ? app_dpi_scale() : 1.0f;
+    ImGui::PushFont(g_fonts.mono, roundf(size * dpi) / theme_scale());
     Metrics m;
     compute_metrics(&m);
 

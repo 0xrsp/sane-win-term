@@ -71,7 +71,8 @@ static void icon_chevron(ImDrawList* dl, ImVec2 c, f32 size, ImGuiDir dir, ImU32
     dl->PathStroke(col, th);
 }
 
-// Gear: 8 trapezoid teeth around a ring, drawn as one closed outline + the center hole (Fluent-style line icon).
+// Gear (fallback when the system icon font is missing): 8 trapezoid teeth around a ring, drawn as one closed outline
+// + the center hole (Fluent-style line icon).
 static void icon_gear(ImDrawList* dl, ImVec2 c, f32 size, ImU32 col) {
     const f32 th = fmaxf(1.0f, 1.35f * theme_scale());
     const ImVec2 o = snap_center(c, size);
@@ -92,9 +93,25 @@ static void icon_gear(ImDrawList* dl, ImVec2 c, f32 size, ImU32 col) {
     dl->AddCircle(o, ro * 0.36f, col, 0, th);
 }
 
+bool ui_font_icon(ImDrawList* dl, u32 cp, ImVec2 center, f32 px, ImU32 col) {
+    ImFont* font = g_fonts.icons;
+    if (!font) return false;
+    px = fmaxf(1.0f, roundf(px));
+    ImFontBaked* baked = font->GetFontBaked(px);
+    if (!baked || !baked->FindGlyphNoFallback((ImWchar)cp)) return false;
+    char utf8[8];
+    ImTextCharToUtf8(utf8, (unsigned int)cp);
+    // The em box spans [pen, pen + px] on both axes (ascent = em, no descent): center it, on whole pixels.
+    const ImVec2 pos(roundf(center.x - px * 0.5f), roundf(center.y - px * 0.5f));
+    dl->AddText(font, px, pos, col, utf8);
+    return true;
+}
+
 void ui_icon(ImDrawList* dl, UiIcon icon, ImVec2 center, f32 size, ImU32 col) {
     switch (icon) {
-        case UI_ICON_GEAR: icon_gear(dl, center, size, col); break;
+        // The gear is Segoe Fluent Icons' Settings glyph (the one Windows uses; its rounded teeth don't come out well
+        // as strokes at 16 px); "+", "×" and the chevrons stay vector: crisper than the unhinted font glyphs.
+        case UI_ICON_GEAR: if (!ui_font_icon(dl, 0xE713, center, size, col)) icon_gear(dl, center, size, col); break;
         case UI_ICON_PLUS: icon_plus(dl, center, size, col); break;
         case UI_ICON_CLOSE: icon_close(dl, center, size, col); break;
         case UI_ICON_UP: icon_chevron(dl, center, size, ImGuiDir_Up, col); break;
@@ -264,6 +281,10 @@ bool ui_segmented(const char* id_str, const char* const* labels, u32 count, u32*
     f32 seg_w = 0.0f;
     for (u32 i = 0; i < count; ++i) seg_w = fmaxf(seg_w, ImGui::CalcTextSize(labels[i]).x);
     seg_w = roundf(seg_w + ui_px(24.0f));
+    // Narrower than the labels need when the row is short (large interface zoom): labels get an ellipsis.
+    const f32 avail = ImGui::GetContentRegionAvail().x;
+    if (seg_w * (f32)count > avail) seg_w = fmaxf(floorf(avail / (f32)count), ui_px(24.0f));
+    const f32 text_pad = ui_px(8.0f);
     const ImVec2 p0 = ImGui::GetCursorScreenPos(), size(seg_w * (f32)count, fh);
     ImDrawList* dl = ImGui::GetWindowDrawList();
 
@@ -286,8 +307,11 @@ bool ui_segmented(const char* id_str, const char* const* labels, u32 count, u32*
         }
         if (i > 0) dl->AddRectFilled(ImVec2(a.x, a.y + 1.0f), ImVec2(a.x + 1.0f, b.y - 1.0f), ui_col(g_pal.border));
         const ImVec2 ts = ImGui::CalcTextSize(labels[i]);
-        dl->AddText(ImVec2(roundf((a.x + b.x - ts.x) * 0.5f), roundf((a.y + b.y - ts.y) * 0.5f)),
-                    ui_col(sel || hovered ? g_pal.text : g_pal.text_dim), labels[i]);
+        const f32 tx = fmaxf(a.x + text_pad, roundf((a.x + b.x - ts.x) * 0.5f)), ty = roundf((a.y + b.y - ts.y) * 0.5f);
+        ImGui::PushStyleColor(ImGuiCol_Text, sel || hovered ? g_pal.text : g_pal.text_dim);
+        ImGui::RenderTextEllipsis(dl, ImVec2(tx, ty), ImVec2(b.x - text_pad, b.y), b.x - text_pad, labels[i], nullptr, &ts);
+        ImGui::PopStyleColor();
+        if (ts.x > b.x - a.x - text_pad * 2.0f && hovered) ImGui::SetTooltip("%s", labels[i]);
     }
     ImGui::PopID();
     dl->AddRect(p0, ImVec2(p0.x + size.x, p0.y + size.y), ui_col(g_pal.border), r, 1.0f);

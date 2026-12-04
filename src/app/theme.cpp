@@ -145,7 +145,7 @@ struct MappedFont {
 // and fallback glyphs are baked lazily). Shared by the UI and mono fonts.
 static MappedFont s_files[] = {
     { L"CascadiaMono.ttf" }, { L"consola.ttf" }, { L"segoeui.ttf" }, { L"seguisb.ttf" }, { L"seguisym.ttf" },
-    { L"seguiemj.ttf" }, { L"msgothic.ttc" }, { L"msyh.ttc" }, { L"malgun.ttf" },
+    { L"seguiemj.ttf" }, { L"msgothic.ttc" }, { L"msyh.ttc" }, { L"malgun.ttf" }, { L"SegoeIcons.ttf" }, { L"segmdl2.ttf" },
 };
 
 // Fallbacks merged after the main font, in lookup order: symbols / box drawing, Japanese (kana + common kanji),
@@ -214,6 +214,10 @@ void theme_load_fonts() {
     g_fonts.mono = add_file_font(L"CascadiaMono.ttf", false);
     if (!g_fonts.mono) g_fonts.mono = add_file_font(L"consola.ttf", false);
     if (g_fonts.mono) add_fallbacks();
+    // Icons (gear, caption buttons, ...): the font Windows draws its own with. Its em box is ascent + descent, so the
+    // ImGui size is the em size. Only the glyphs drawn are baked.
+    g_fonts.icons = add_file_font(L"SegoeIcons.ttf", false);
+    if (!g_fonts.icons) g_fonts.icons = add_file_font(L"segmdl2.ttf", false);
     if (!g_fonts.regular) g_fonts.regular = ImGui::GetIO().Fonts->AddFontDefault();
     if (!g_fonts.mono) g_fonts.mono = g_fonts.regular;
     if (!g_fonts.semibold) g_fonts.semibold = g_fonts.regular;

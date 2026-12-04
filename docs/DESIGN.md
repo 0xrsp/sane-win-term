@@ -155,6 +155,7 @@ DefaultAdmin=0
 DefaultDir=C:\Users\me          ; empty = %USERPROFILE%
 Scrollback=10000
 FontSize=15
+UiScale=1.00                    ; interface zoom 0.75..2 (whole %), not the terminal text
 Scheme=campbell
 Theme=system
 CopyOnSelect=0
@@ -183,13 +184,15 @@ Dir=K:\source                   ; empty = DefaultDir
 - Window: `WS_OVERLAPPEDWINDOW` with our own title bar (`app/titlebar.cpp`): `WM_NCCALCSIZE` removes only the
   caption (DefWindowProc's left / right / bottom frame kept; inset by the frame thickness at the top when maximized),
   so snap, animations, the taskbar and DWM dark mode / rounded corners / border stay native. One row at the top,
-  32 px at 100 % (DPI-scaled): our own tab strip (`app/tabbar.cpp`, bottom-aligned; drag to reorder, middle-click /
+  32 px at 100 % (× the UI scale, below): our own tab strip (`app/tabbar.cpp`, bottom-aligned; drag to reorder, middle-click /
   × closes, right-click menu; admin tabs carry a small red "Admin" pill — a dot when the tab is too narrow; label
   `[n] <short> <title>` — n = position for Ctrl+n, drawn dimmer, short = the title's last `/` or `\` component,
   omitted for renamed tabs and path-less titles; tabs shrink to share the width down to 88 px, then the strip
   scrolls with ‹ › buttons and the mouse wheel and keeps the active tab in view), `+` (new-tab dropdown) right after
   the tabs, free space, the settings gear, then our minimize / maximize-restore / close buttons (46 px each, drawn
-  with ImDrawList; close hover #C42B1C). The row dims while the window is inactive; a 1 px top line in the border
+  with ImDrawList; close hover #C42B1C). The gear is the Settings glyph (U+E713, 16 px) of Segoe Fluent Icons
+  (`SegoeIcons.ttf`, Windows 11) or Segoe MDL2 Assets, a separate small ImFont, em box centered on whole pixels;
+  a vector gear only when neither font exists. The row dims while the window is inactive; a 1 px top line in the border
   color when not maximized.
   `WM_NCHITTEST`: top band (frame thickness, not maximized) → `HTTOP*`; caption buttons → `HTMINBUTTON` /
   `HTMAXBUTTON` (Windows 11 Snap Layouts flyout) / `HTCLOSE`; clickable items the UI published last frame (tabs,
@@ -217,7 +220,7 @@ Dir=K:\source                   ; empty = DefaultDir
   scheme background (rounded top, flared bottom corners) so it flows into the terminal, with the scheme foreground
   as text; inactive tabs are unfilled with secondary text, a rounded hover fill and hairline separators between
   quiet tabs.
-  Custom-drawn: tabs, vector icons (gear, +, ×, chevrons, check), menu / combo rows (rounded hover highlight inset
+  Custom-drawn: tabs, vector icons (+, ×, chevrons, check, caption glyphs; the gear is a font glyph, above), menu / combo rows (rounded hover highlight inset
   from the popup edge, thin accent bar on the selected row, shortcut / path right-aligned in the secondary color),
   combo fields (chevron, accent outline while open), text fields' accent outline while focused, checkboxes /
   radios (hairline square / circle, checked = accent outline + accent check / dot, no fill), segmented control
@@ -226,6 +229,17 @@ Dir=K:\source                   ; empty = DefaultDir
   hovered / selected, thin accent bar on the selected page), pill buttons, dialog headers (title + ×). Custom
   profiles are plain form rows separated by hairlines (no cards). Settings and the New tab / rename dialogs use
   them; plain ImGui buttons are hairline-bordered with no fill, inputs and tables styled flat by the theme.
+- UI scale / interface zoom: everything that is chrome — the ImGui style sizes and UI fonts, the title row (height,
+  tabs, `+`, gear, caption buttons and the hit-test rects published from them), menus, popups, dialogs, toasts and
+  the settings window (default / minimum size too) — derives from one value, `theme_scale()` = window DPI scale ×
+  `Config.ui_scale` (Settings → Appearance → *Interface zoom*: a compact combo with 75 / 90 / 100 / 110 / 125 / 150 /
+  175 / 200 %, + Reset), through `ui_px()` / `ui_font_size()`. The terminal text, its padding and scrollbar use the
+  DPI alone (term_view asks PushFont for `round(FontSize × DPI) / theme_scale()`, which ImGui scales back), so zoom
+  never changes the grid. NC metrics (resize band, maximized inset) stay system metrics at the window DPI. A change
+  rebuilds the style between frames (like a theme or DPI change); an open settings window is rescaled by the same
+  factor around its center and kept inside the main window. When the page is too narrow for the label column
+  (small window, large zoom), form labels stack above their widgets, the sidebar narrows and the segmented control
+  shrinks with ellipsized labels. No hotkeys: Ctrl+Shift+= is already font-bigger (where `+` is shifted).
 - Start-up: `--profile` / `--admin` / `--dir` on the command line open that one tab. Otherwise the `[StartupTab]`
   list opens in order (unknown profile → the default profile, empty dir → the default dir), the first one active;
   with no list (or when none could open) one tab with the default shell / admin / directory. Settings → Startup:
@@ -329,6 +343,13 @@ Dir=K:\source                   ; empty = DefaultDir
     surface close to the title row's darkness, no shadows, smaller radii, no filled pills / cards, hairline
     checkboxes / buttons, accent only for focus, selection and the primary action. The approved title row keeps its
     own hairline / secondary colors (`row_border`, `row_text_dim`) and 6 px rounding so it didn't change.
+13. Interface zoom multiplies the DPI scale for all chrome through the one `theme_scale()` accessor (everything was
+    already routed through it), instead of a separate factor applied per widget; the terminal font compensates, so
+    zoom and terminal font size stay independent. The settings gear uses Segoe Fluent Icons (supersedes "icons are
+    vector" in 12 for the gear only): its rounded teeth can't be drawn as clean strokes at 16 px, and the font glyph
+    is the one Windows itself uses. The caption buttons, `+` and tab × stay vector: compared 1:1 at 100 / 125 / 150 %,
+    the unhinted (stb_truetype) Fluent caption / plus glyphs land their 1 px strokes between pixels at some sizes
+    (a grey 2 px minimize bar at 125 %, a soft `+` at 100 %), the pixel-exact vector shapes are crisp at all scales.
 
 ## 11. Implementation notes (Phase 1 interpretations)
 

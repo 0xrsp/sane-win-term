@@ -93,6 +93,16 @@ static bool s_term_keys;            // the keyboard goes to the active terminal 
 static wchar_t s_high_surrogate;
 static wchar_t s_title[512];
 
+// Interface zoom (Settings → Appearance), clamped like the ini value.
+static f32 ui_zoom() {
+    const f32 z = g_config.ui_scale;
+    if (z != z) return 1.0f;    // NaN
+    return z < 0.75f ? 0.75f : z > 2.0f ? 2.0f : z;
+}
+
+// The UI chrome scale (theme_apply_style): DPI × interface zoom. The terminal text uses the DPI only.
+static f32 chrome_scale() { return s_dpi_scale * ui_zoom(); }
+
 // ---- app.h ---------------------------------------------------------------------------------------------
 
 void* app_hwnd() { return s_hwnd; }
@@ -503,8 +513,8 @@ static LRESULT WINAPI wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         case WM_GETMINMAXINFO: {
             MINMAXINFO* mmi = (MINMAXINFO*)lp;
-            mmi->ptMinTrackSize.x = (LONG)(360 * s_dpi_scale);
-            mmi->ptMinTrackSize.y = (LONG)(200 * s_dpi_scale);
+            mmi->ptMinTrackSize.x = (LONG)(360 * chrome_scale());     // the title row: tabs, +, gear, caption buttons
+            mmi->ptMinTrackSize.y = (LONG)(200 * chrome_scale());
             return 0;
         }
         case WM_DPICHANGED: {
@@ -816,7 +826,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
 
     s_dpi_scale = ImGui_ImplWin32_GetDpiScaleForHwnd(s_hwnd);
     s_dpi_changed = false;
-    theme_apply_style(s_dpi_scale);
+    theme_apply_style(chrome_scale());
     ImGui_ImplWin32_Init(s_hwnd);
     ImGui_ImplDX11_Init(s_gfx.device, s_gfx.ctx);
     theme_load_fonts();
@@ -878,8 +888,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
 
         if (s_wake_at != 0.0 && now >= s_wake_at) s_wake_at = 0.0;
         s_gfx.occluded = false;
-        if (s_dpi_changed || theme_take_change()) {
-            theme_apply_style(s_dpi_scale);
+        // DPI, theme or interface zoom changed: rebuild the style between frames.
+        if (s_dpi_changed || theme_take_change() || chrome_scale() != theme_scale()) {
+            theme_apply_style(chrome_scale());
             style_window(s_hwnd);
             s_dpi_changed = false;
         }

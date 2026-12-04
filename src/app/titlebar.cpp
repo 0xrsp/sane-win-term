@@ -192,6 +192,8 @@ void titlebar_add_item(ImVec2 min, ImVec2 max) {
 static ImU32 u32_color(ImVec4 c) { return ImGui::ColorConvertFloat4ToU32(c); }
 
 // Glyphs in the style of Windows 11's caption buttons (10 px at 100 %), axis-aligned strokes as exact pixel rects.
+// Not the Segoe Fluent Icons glyphs (g_fonts.icons): rasterized without hinting, their 1 px strokes straddle two
+// pixels at some scales (e.g. a grey 2 px minimize bar at 125 %); these stay crisp at every scale.
 static void draw_glyph(ImDrawList* dl, const HitRect& r, LRESULT which, bool maximized, ImU32 col) {
     const f32 sc = theme_scale();
     const f32 s = roundf(10.0f * sc), th = fmaxf(1.0f, floorf(sc));
