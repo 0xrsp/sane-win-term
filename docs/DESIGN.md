@@ -227,3 +227,29 @@ Env=PYTHONUTF8=1
    known tabs is overwritten with ours (ImGui only sorts by submission order when a tab is added), and dragging is
    done by `app/tabbar.cpp`. So "Duplicate" can insert next to its source and hotkeys can activate any tab, with
    ImGui following via `SetSelected`.
+7. Box drawing / block elements (U+2500–U+259F) and Powerline arrows (U+E0B0–E0B3) are drawn as shapes
+   (`app/box_glyphs.cpp`), not font glyphs: font glyphs leave seams between cells and Cascadia Mono has no
+   Powerline glyphs.
+8. Each local pty session has a writer thread with a queue (≤ 32 MiB): `pty_write` never blocks, even when the
+   child doesn't read its input or when called from inside `on_output`.
+9. Cursor blink stops 30 s after the last input (cursor stays solid) so an idle window draws nothing.
+
+## 11. Implementation notes (Phase 1 interpretations)
+
+- term: DECRQM (`CSI ? Ps $ p`) is answered (`?9001` reported as not recognized) and DECALN (`ESC # 8`) is
+  implemented. RIS also clears scrollback (title / cwd kept). Shrinking rows drops lines from the top only down to the
+  cursor row. SU on a full-height region of the main screen pushes into scrollback like LF. OSC 7 paths that are not
+  drive paths (WSL `/home/...`) are kept as-is. `term_text` joins a wrapped line without trimming at the wrap, so a word
+  split by the wrap copies whole. Parsed and ignored: DECCOLM, DECSCNM, mouse 1005 / 1015, `?2026`, left / right
+  margins; OSC 10 / 11 color queries get no reply.
+- pty: the GUI disconnects a wrong pipe client and keeps waiting (15 s) instead of failing; the broker connects with
+  `SECURITY_IDENTIFICATION` so the GUI can't impersonate it. `pty_query_cwd` uses the spawn's process handle (no pid
+  reuse). Elevated spawns without a cwd get the GUI's directory (the broker's is System32); input written before the
+  broker is up is buffered (64 KiB). Admin tabs are labeled by the requested flag — `pty_is_elevated` is true for
+  every session when the GUI itself is elevated. If `on_exit` hasn't run yet, it runs during `pty_close`.
+- config: a `;` / `#` after whitespace starts a comment; double-quoted values are taken literally; `Command` / `Env`
+  are never comment-stripped; Env `;` splits only before `NAME=`; files are written with CRLF. Custom profiles without
+  Name or Command are dropped; duplicate custom names keep the first; custom env `%VARS%` are expanded. WSL `--cd`
+  doubles trailing backslashes so the closing quote isn't escaped.
+- input: in bracketed paste only the ESC of an embedded `ESC[201~` is removed (removing the whole marker could join
+  the remaining pieces into a new one). F21–F24 send `CSI 42~`–`45~` (non-standard).
