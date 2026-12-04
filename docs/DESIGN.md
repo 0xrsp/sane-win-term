@@ -1,0 +1,218 @@
+# sane-win-term — design
+
+A lightweight tabbed terminal for Windows in the spirit of ConEmu: each tab hosts one shell (cmd.exe, Windows
+PowerShell, PowerShell 7, Git Bash, WSL, or a custom command line), optionally **as administrator**, started in the
+default directory or one of the user's **bookmarked directories**. At start the window opens one tab with the
+**default shell in the default directory**.
+
+Conventions (code style, library policy, build) follow `K:\source\peregrine-decomp` — see [CLAUDE.md](../CLAUDE.md).
+What is left to do is in [PLAN.md](PLAN.md).
+
+## 1. Goals / non-goals
+
+Goals: small native exe (one file, no runtime dependencies beyond Windows 11), fast start (< 150 ms to first frame),
+idle at 0 % CPU, correct enough VT emulation for cmd / PowerShell / PSReadLine / Git Bash (readline, less, vim) / WSL
+(htop, vim, tmux), mixed elevated and normal tabs in one window, everything configurable from a settings window and
+stored in one ini file.
+
+Non-goals (for now): splits / panes, sixel / images, ligatures, reflow on resize, color emoji, plugins, Quake mode.
+
+## 2. Architecture
+
+```
+            ┌──────────────── sane-term.exe (GUI, medium integrity) ─────────────────┐
+            │  app/main_gui    Win32 window, D3D11, ImGui loop, key routing           │
+            │  app/tabs        Tab table: Term + Pty per tab, lifecycle               │
+            │  app/term_view   renders a Term, mouse selection, scroll, clipboard    │
+            │  app/newtab_ui   "+" / "▾" menu and New Tab dialog (shell × admin × dir)│
+            │  app/settings_ui default shell / dir, bookmarks, custom profiles, look  │
+            │        │ feeds output              ▲ input bytes                        │
+            │  term/  VT parser + screen + scrollback (pure, no Win32) ── tests       │
+            │  pty/   ConPTY sessions (reader + exit-wait threads)                    │
+            │  shell/ shell profile detection + command lines                          │
+            │  config/ ini parse / write (pure) + load / save                          │
+            └───────────────┬──────────────────────────────────────────────────────────┘
+                            │ named pipe (framed protocol, §5)
+            ┌───────────────▼──────────────────────────────────────────────────────────┐
+            │ sane-term.exe --pty-broker ...  (elevated, started once via UAC "runas")  │
+            │  hosts the ConPTY sessions of every admin tab of that GUI instance        │
+            └──────────────────────────────────────────────────────────────────────────┘
+```
+
+Source areas (one directory each, picked up by glob — no central lists to edit):
+
+| Dir | Contents | Win32? | Tested by |
+|---|---|---|---|
+| `src/core` | types, `Vec<T>`, UTF-8 ↔ UTF-16, timer | minimal | tests |
+| `src/term` | VT parser, screen / scrollback model, char widths, selection text, key → VT bytes | **no** | `tests/test_term*.cpp`, `test_input.cpp` |
+| `src/pty` | ConPTY spawn / IO / resize / close, elevated broker + protocol, cwd query | yes | `tests/test_pty.cpp` |
+| `src/shell` | built-in profile detection (cmd, powershell, pwsh, Git Bash, WSL), command line + env | yes | `tests/test_shell.cpp` |
+| `src/config` | `Config` struct, ini parse / write (pure), file load / save | parse: no | `tests/test_config.cpp` |
+| `src/app` | GUI only (not linked into tests) | yes | dev flags (§9) |
+
+`sane_core` (static lib) = core + term + pty + shell + config; `sane-term` (GUI) and `sane-term-tests` link it.
+
+## 3. Build
+
+CMake ≥ 3.29 + Ninja + clang-cl + lld + llvm-rc (presets `debug`, `release`). C++20, `/EHs-c- /GR-`, `/W4`
+warning-free, static CRT. Dear ImGui (v1.93.1-docking, vendored) is built with `IMGUI_USE_WCHAR32` so every Unicode
+scalar can be a glyph. Inter Regular is embedded as an `RCDATA` resource (`src/app/gui.rc`); the terminal font comes
+from `%WINDIR%\Fonts` (Cascadia Mono → Consolas).
+
+## 4. Terminal model (`src/term`)
+
+- `Cell` = 12 bytes: code point (21 bits) + attribute bits (11 bits), fg, bg. Colors are tagged `u32`
+  (`COLOR_DEFAULT`, palette index 0..255, or 24-bit RGB) and resolved to RGB only when drawing, with the active
+  color scheme — so changing the scheme recolors existing output.
+- Wide characters (East Asian wide, emoji) take two cells; the right one holds `CELL_WIDE_TAIL`. Widths come from
+  a compact range table (`charwidth.cpp`) that must agree with conhost's (Unicode 15 east-asian-width W/F + emoji
+  presentation). Zero-width / combining marks are dropped (no grapheme clusters).
+- Main screen + scrollback share one ring of lines (`ring_cap = rows + scrollback`); the alternate screen is a
+  separate `rows` buffer without scrollback. Lines are addressed **absolutely**: `abs = dropped + index`, where
+  `dropped` counts lines evicted from the ring, so selections / scroll positions stay stable while output scrolls.
+- Resize does not reflow: lines are cut / padded at the new width, the cursor is clamped, the screen keeps its
+  bottom rows (ConPTY repaints the viewport after a resize anyway).
+- Parser: Paul Williams' DEC ANSI state machine (ground / escape / CSI / OSC / DCS-ignore / SOS-PM-APC ignore) +
+  an incremental UTF-8 decoder (invalid → U+FFFD). Implemented sequences (target = what ConPTY + common TUIs emit):
+  - C0: BEL, BS, HT, LF, VT, FF, CR, (SO / SI ignored); ESC 7 / 8, ESC D / E / M, ESC c, ESC = / >, ESC ( 0 / B
+    (DEC line drawing → box-drawing code points).
+  - CSI: CUU CUD CUF CUB CNL CPL CHA CUP HVP VPA HPA, ED (0–3, 3 = clear scrollback), EL, ECH, ICH, DCH, IL, DL,
+    SU, SD, DECSTBM, SGR, DSR 5 / 6 (replies), DA1 / DA2 (replies), DECSET / DECRST (1 DECCKM, 6 DECOM, 7 DECAWM,
+    12 blink, 25 DECTCEM, 47 / 1047 / 1049 alt screen, 1000 / 1002 / 1003 / 1006 mouse, 1004 focus, 2004 bracketed
+    paste; 9001 win32-input-mode is ignored → ConPTY falls back to VT input), SM / RM 4 (IRM) / 20 (LNM),
+    DECSCUSR (cursor shape), CSI s / u, TBC, CBT / CHT, REP, DECSTR (soft reset).
+  - SGR: 0, 1, 2, 3, 4 (incl. 4:x), 5, 7, 8, 9, 21, 22–29, 30–37, 38;5;n, 38;2;r;g;b (also `:` forms), 39,
+    40–47, 48;…, 49, 53 / 55, 90–97, 100–107.
+  - OSC: 0 / 2 (title), 7 (`file://host/path` cwd), 9;9 (ConEmu cwd: `ESC ] 9 ; 9 ; "C:\path" ST`), 8 (hyperlinks:
+    parsed, ignored), 52 ignored (no clipboard writes from the shell), 4 / 10 / 11 / 104 ignored. Terminated by BEL
+    or ST; overly long OSC strings are truncated, never overflow.
+- Replies (DSR, DA) are queued in `Term.reply` and sent to the pty by the caller after `term_feed`.
+- Everything is bounded: parameter counts, OSC length, cursor coordinates. Malformed input never crashes.
+
+## 5. Processes (`src/pty`)
+
+- **Local tabs**: `CreatePseudoConsole` + two anonymous pipes + `CreateProcessW` with
+  `PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE` (`EXTENDED_STARTUPINFO_PRESENT`, no inherited handles, environment =
+  current environment + profile extras, e.g. `CHERE_INVOKING=1` for Git Bash so the login shell stays in the start
+  directory). One reader thread per tab (`ReadFile` on the output pipe → `on_output` callback) and a wait on the
+  process handle: when the child exits, `ClosePseudoConsole` is called **while the reader keeps draining** (it blocks
+  otherwise), then the reader sees EOF and `on_exit(code)` fires last.
+- **Admin tabs** (GUI not elevated): one **broker** per GUI instance — the same exe started with
+  `ShellExecuteExW("runas", "--pty-broker <pipe> <gui-pid>")` the first time an admin tab is opened (one UAC
+  prompt per app run; declined → the tab shows the error). The GUI creates the named pipe
+  `\\.\pipe\sane-term-<gui-pid>-<random 128 bit>` (one instance, `FILE_FLAG_FIRST_PIPE_INSTANCE`,
+  `PIPE_REJECT_REMOTE_CLIENTS`) and the broker connects as the client; the GUI checks
+  `GetNamedPipeClientProcessId` == the broker it launched, the broker checks `GetNamedPipeServerProcessId` == the
+  `<gui-pid>` argument and exits when that process exits. The broker never listens for other clients, so no other
+  process can ask it to start elevated programs.
+- Framed protocol (both directions, little endian): `u32 session, u8 type, u32 length, payload`.
+  GUI → broker: `SPAWN` (cols, rows, cmdline, cwd, env extras), `INPUT` (bytes), `RESIZE` (cols, rows), `CLOSE`.
+  Broker → GUI: `SPAWNED` / `SPAWN_FAILED` (message), `OUTPUT` (bytes), `EXITED` (code). Lengths are bounded
+  (1 MiB); a malformed frame ends the connection.
+- **GUI already elevated**: admin tabs are local ConPTYs; normal tabs also run elevated (de-elevation is an open
+  item, PLAN.md) and the new-tab menu says so.
+- `pty_spawn` for admin tabs is asynchronous: the UAC prompt runs on a worker thread; failure arrives through
+  `on_exit` with an error string.
+- Current directory of a tab (for "Duplicate tab" and "Bookmark this directory"): the last OSC 7 / 9;9 the shell
+  reported, else (local tabs) the child's PEB `CurrentDirectory` via `NtQueryInformationProcess` +
+  `ReadProcessMemory`. PowerShell's location ≠ its process directory, so the prompt snippet for OSC 9;9 is shown in
+  the settings window.
+
+## 6. Shell profiles (`src/shell`)
+
+Built-ins, detected at start (only those present are listed):
+
+| id | Name | Command line |
+|---|---|---|
+| `cmd` | Command Prompt | `%ComSpec%` (→ `%SystemRoot%\System32\cmd.exe`) |
+| `powershell` | Windows PowerShell | `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe -NoLogo` |
+| `pwsh` | PowerShell 7 | `pwsh.exe -NoLogo` found via `%ProgramFiles%\PowerShell\*\pwsh.exe` or PATH |
+| `git-bash` | Git Bash | `<Git>\bin\bash.exe --login -i`; `<Git>` from `HKLM\SOFTWARE\GitForWindows\InstallPath` (also HKCU, `%ProgramFiles%\Git`, `%LocalAppData%\Programs\Git`); env `CHERE_INVOKING=1`, `MSYSTEM=MINGW64` |
+| `wsl` | WSL | `%SystemRoot%\System32\wsl.exe` (start dir passed with `--cd <dir>`) |
+
+Custom profiles (name + command line + optional env) come from the config with id `custom:<name>`. Admin is not a
+profile property but a launch flag: every profile is offered both ways.
+
+## 7. Config (`src/config`)
+
+One ini file: `sane-term.ini` next to the exe when it exists there (portable), else
+`%APPDATA%\sane-term\sane-term.ini`. Written atomically (temp file + `MoveFileExW(REPLACE_EXISTING)`). Parsing is a pure
+function over text (tests use strings); unknown keys are ignored, invalid values keep defaults, list sections repeat.
+
+```ini
+[General]
+DefaultProfile=cmd
+DefaultAdmin=0
+DefaultDir=C:\Users\me          ; empty = %USERPROFILE%
+Scrollback=10000
+FontSize=15
+Scheme=campbell
+Theme=system
+CopyOnSelect=0
+CloseOnExit=clean               ; always | clean | never
+Window=100,100,1200,750,0
+
+[Bookmark]
+Name=Source
+Path=K:\source
+
+[Profile]
+Name=Python
+Command=py.exe -q
+Env=PYTHONUTF8=1
+```
+
+## 8. GUI (`src/app`)
+
+- Window: standard caption (DWM dark mode + caption color from the theme), no menu bar. Top row = ImGui tab bar
+  (reorderable, middle-click / × closes, admin tabs tinted with the error color and labeled "Admin"), then `+`
+  (new tab: default shell + dir), `▾` (new-tab menu), `⚙` (settings) on the right. The rest is the active tab's
+  terminal.
+- New-tab menu: one submenu per profile and one per profile "(Admin)"; each submenu lists *Default directory*, the
+  bookmarks, *Browse…*. Plus *New tab…* (dialog: shell combo, Admin checkbox, directory combo / text + Browse) and
+  *Settings*.
+- Tab context menu: Duplicate, Restart, Rename, Bookmark current directory, Close.
+- Exit: when the process ends with code 0 the tab closes (`CloseOnExit=clean`), else it shows
+  `[process exited with code N — Enter: restart, Esc: close]`. Closing the last tab closes the window.
+- Keyboard: while the terminal has focus, `WM_KEYDOWN` / `WM_SYSKEYDOWN` / `WM_CHAR` / `WM_SYSCHAR` go to the app
+  hotkey table first (`app/hotkeys.cpp`), then to `term/input.cpp`, never to ImGui. When an ImGui popup / window
+  has focus, keys go to ImGui as usual.
+- Hotkeys: Ctrl+Shift+T new tab, Ctrl+Shift+N New tab dialog, Ctrl+Shift+W close tab, Ctrl+Shift+D duplicate,
+  Ctrl+Tab / Ctrl+Shift+Tab next / previous, Ctrl+Alt+1..9 go to tab, Ctrl+C copy (when a selection exists, else
+  ^C to the shell), Ctrl+V / Shift+Insert / Ctrl+Shift+V paste, Ctrl+Shift+C copy, Shift+PgUp / PgDn scroll,
+  Ctrl+Shift+Home / End top / bottom, Ctrl+= / Ctrl+- / Ctrl+0 font size, Ctrl+wheel zoom, Ctrl+, settings.
+- Mouse: drag selects (Alt+drag = block), double-click word, triple-click line, right-click = copy if selection else
+  paste (conhost / ConEmu behavior), wheel scrolls the scrollback (or reports to the app in mouse mode, Shift
+  overrides).
+- Render: ImGui draw list per visible row — background runs merged, glyphs placed per cell at `col × cell_w`
+  (fallback glyphs never shift the grid), bold = bright color + 1 px faux-bold, underline / strike as lines, cursor
+  block / bar / underline (blinking, hollow when unfocused), selection overlay. Cell size from the mono font at the
+  current size, snapped to whole pixels. Fallback fonts merged lazily: Segoe UI Symbol, Segoe UI Emoji
+  (monochrome).
+- Frame pacing: sleep in `MsgWaitForMultipleObjectsEx` when idle; reader threads wake the UI with one coalesced
+  `PostMessage(WM_APP_WAKE)`; the cursor blink uses a timeout, not a busy loop.
+- Threading: each Tab owns an `SRWLOCK`. Reader threads take it exclusively for `term_feed`; the UI takes it to
+  draw and to resize. Tabs are heap objects that live until their pty is closed (`pty_close` joins the callbacks).
+
+## 9. Testing
+
+- `build/<preset>/sane-term-tests.exe [filter] [-v]` — unit tests for term (byte streams → expected grid, cursor,
+  attributes, replies), input translation, config round trips, profile command lines, and live ConPTY tests
+  (`cmd.exe /c echo` → text appears in a Term; resize; exit code; broker protocol through a non-elevated broker
+  started with `--pty-broker` via `CreateProcess`, so no UAC prompt in tests).
+- GUI dev flags: `--ini <file>` (use this config; `none` = defaults, nothing saved), `--type "<text>"` (sent to
+  the first tab once it runs; `\r`, `\n`, `\e`, `\t` escapes), `--shot <file.png> [--after <ms>]` (PrintWindow of the
+  app window only), `--exit-after <ms>`, `--profile <id> [--admin] [--dir <path>]` (initial tab instead of the
+  defaults; also the user-facing command line).
+
+## 10. Decision log
+
+1. ConPTY instead of a hidden console + screen scraping (ConEmu's way): one supported API, VT output, works for
+   every console program on Windows 10 1809+.
+2. Own VT emulator (`src/term`) instead of libvterm: the library policy allows only Dear ImGui / Inter; the needed
+   subset is small and testable.
+3. One elevated broker per GUI instance instead of one helper per admin tab: one UAC prompt per run. The broker
+   is the pipe *client*, so it can't be driven by anyone but its GUI.
+4. Own ini (not ImGui's ini handler as in peregrine): there is no docking layout to persist, and pure parse /
+   write functions are testable.
+5. No reflow on resize: simplest correct behavior; ConPTY repaints the visible screen.

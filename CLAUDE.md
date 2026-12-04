@@ -1,0 +1,52 @@
+# sane-win-term
+
+Lightweight tabbed terminal for Windows (ConEmu-like): tabs hosting cmd / PowerShell / Git Bash / WSL / custom
+shells through ConPTY, admin tabs through an elevated broker, bookmarked start directories, a default shell + default
+directory. C++ / CMake / clang-cl, Dear ImGui (Win32 + D3D11) for the GUI. Architecture and decisions live in
+[docs/DESIGN.md](docs/DESIGN.md) — read it first and keep it updated (decision log §10). What is left to do is in
+[docs/PLAN.md](docs/PLAN.md): add items there and remove them when they land. Conventions follow
+`K:\source\peregrine-decomp` (and `K:\source\ez-pc-bench`).
+
+## Git
+
+- All work happens and stays on `dev` (agents: their own branch / worktree, merged into `dev`). Never commit to
+  `main` unless the user asks.
+- Do NOT add yourself as co-author: no `Co-Authored-By` trailer, no "Generated with Claude" lines.
+- Commit messages: short one-line subject. Omit the body unless genuinely needed; then keep it to a few lines.
+
+## Code style
+
+- C-style C++: procedural, data-oriented. Plain structs + free functions, fixed arrays, static tables instead of
+  class hierarchies.
+- Light C++ only: `std::atomic`, `constexpr`, `enum class` / plain enums, default member initializers, occasional
+  small templates / lambdas where they clearly simplify. Fixed-width types (`u8`..`u64`, `i32`, `f32`) from
+  `core/types.h`.
+- Avoid: inheritance / virtuals, exceptions (`/EHs-c-`), RTTI, iostreams, smart pointers, STL containers, hidden
+  allocations. Use `Vec<T>` (`core/vec.h`), fixed arrays, `malloc` / `VirtualAlloc` with explicit ownership.
+- Strings: UTF-8 `char` inside the program, UTF-16 only at Win32 calls (`core/str.h` converts). Fixed-size buffers
+  are always bounds-checked (`strncpy_s(..., _TRUNCATE)` style), never overflow.
+- Everything coming from a child process (VT output, broker frames) is untrusted: bounded parameters, bounded
+  strings, malformed input degrades, never crashes or hangs.
+- `src/term` stays pure (no `<windows.h>`): it is unit-tested with byte strings.
+- No central lists to edit: CMake picks up sources by glob (`src/{core,term,pty,shell,config}/*.cpp` join
+  `sane_core`, `src/app/*.cpp` the GUI, `tests/*.cpp` the test runner, extra build pieces in `cmake/*.cmake`);
+  tests self-register with `TEST(fn, "label")` (`tests/test.h`).
+- ODR: types local to one `.cpp` go in an anonymous namespace; header types are unique project-wide.
+- Use Win32 APIs directly. No dependencies beyond Dear ImGui, Inter (vendored) and the Windows SDK without
+  discussing first. Vendored code in `third_party/` is never edited by hand (update procedure in
+  `third_party/README.md`).
+- Code should be clean and readable: short files per area, clear names, comments only where intent isn't obvious.
+
+## Build
+
+- CMake + Ninja + clang-cl + lld, no vcvars needed: `cmake --preset release` then
+  `cmake --build --preset release -- -j 6` (or `debug`). Keep both presets warning-free.
+- Tests: `build/release/sane-term-tests.exe [filter] [-v]`. Must pass before committing finished work. Tests that
+  start processes use only non-elevated ones (never trigger a UAC prompt from a test or script).
+- GUI: `build/release/sane-term.exe`. Dev flags (DESIGN.md §9): `--ini none|<file>`, `--type "<text>"`,
+  `--shot <png> --after <ms>`, `--exit-after <ms>`, `--profile <id> [--admin] [--dir <path>]`. Always pass
+  `--ini none` (or a scratch file) in scripted runs so the user's settings are never touched.
+- Screenshots of the GUI for checking: capture only the app window (`--shot`, PrintWindow), never the whole screen.
+  Never close a sane-term window the user has open — build with the other preset if the exe is locked.
+- Don't rewrite source files through PowerShell `Get-Content` / `Set-Content` (garbles UTF-8). Use the Edit tool or
+  `[IO.File]::ReadAllText/WriteAllText`.

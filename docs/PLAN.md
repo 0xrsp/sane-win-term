@@ -1,0 +1,51 @@
+# sane-win-term — plan
+
+Design: [DESIGN.md](DESIGN.md). Add items here; remove them when they land.
+
+## Phases
+
+**Phase 0 — skeleton (orchestrator, sequential).** Repo, CMake / presets, vendored ImGui + Inter, `src/core`,
+every module's public header (the contracts below), stubs so everything links, test runner, CLAUDE.md / docs.
+Builds warning-free in both presets; `sane-term.exe` opens an empty window. Committed on `dev`.
+
+**Phase 1 — modules in parallel (5 agents, one git worktree + branch each).** Each agent owns a disjoint set of
+files, implements against the frozen headers, adds tests, builds its own worktree warning-free in both presets,
+and commits on its branch. Changing a header owned by someone else is not allowed; if an agent needs a contract
+change it adds the smallest possible addition in its *own* header or reports it in its final message.
+
+| Agent | Branch | Owns | Must deliver |
+|---|---|---|---|
+| A term | `term` | `src/term/*` except `input.*`; `tests/test_term*.cpp` | VT parser, screen + scrollback, SGR, modes, alt screen, scroll regions, OSC title / cwd, replies, char widths, selection text / word bounds |
+| B pty | `pty` | `src/pty/*`; `tests/test_pty.cpp` | ConPTY local sessions, exit handling, elevated broker + protocol, `pty_query_cwd`, elevation check |
+| C config + shells + settings UI | `config` | `src/config/*`, `src/shell/*`, `src/app/settings_ui.*`; `tests/test_config.cpp`, `tests/test_shell.cpp` | ini parse / write / load / save, profile detection + command lines, settings window (general, bookmarks, profiles) |
+| D app shell | `app` | `src/app/main_gui.cpp`, `app.h`, `theme.*`, `tabs.*`, `newtab_ui.*`, `hotkeys.*`, `gui.rc`, `app.manifest` | window + loop + key routing, theme, tab lifecycle wired to pty + term, tab bar, new-tab menu + dialog, tab context menu, hotkeys, dev flags, start-up tab |
+| E view + input | `view` | `src/app/term_view.*`, `src/app/schemes.*`, `src/term/input.*`; `tests/test_input.cpp` | Term rendering, fonts / cell metrics, cursor, selection with mouse, scrollback scrolling, clipboard, resize → term + pty, color schemes, key / char / paste → VT bytes |
+
+**Phase 2 — integration (orchestrator).** Merge the five branches into `dev`, build both presets, run the tests, run
+the GUI with dev flags + screenshots: start-up tab, every profile, bookmarks, typing, vim / less in Git Bash,
+resize, scrollback, selection, settings persistence. Fix or hand back integration bugs.
+
+**Phase 3 — follow-ups** (the open items below, by priority, as separate agent tasks).
+
+## Acceptance (end of Phase 2)
+
+- [ ] First start: one tab, default shell (cmd) in `%USERPROFILE%`.
+- [ ] New tab menu lists cmd / Windows PowerShell / PowerShell 7 / Git Bash / WSL (when present), each also as Admin, each with Default dir + bookmarks + Browse.
+- [ ] Admin tab: one UAC prompt per run, tab labeled and tinted; declining shows an error, nothing crashes.
+- [ ] Settings: default shell, default admin, default directory, bookmarks (add / edit / remove / reorder / "add current"), custom profiles, font size, scheme, theme, scrollback, close-on-exit. Saved to the ini and restored.
+- [ ] Typing, arrows, history, Ctrl+C, tab completion work in cmd, PowerShell (PSReadLine colors), Git Bash; `vim` and `less` render correctly and restore the screen; `htop` in WSL.
+- [ ] Resize the window → shell re-wraps prompt (ConPTY), no garbage.
+- [ ] Selection + copy / paste, right-click behavior, scrollback with wheel / Shift+PgUp.
+- [ ] Idle = 0 % CPU; tests pass; both presets warning-free.
+
+## Open items (Phase 3+)
+
+- De-elevated normal tabs when the GUI itself runs elevated (explorer token + `CreateProcessAsUserW` with the
+  pseudoconsole attribute).
+- Reflow of wrapped lines on resize.
+- Find in scrollback (Ctrl+Shift+F).
+- Mouse reporting polish (SGR 1006 drag / motion modes for tmux / htop).
+- Grapheme clusters / combining marks; color emoji (DirectWrite glyph rendering).
+- Explorer integration: "Open sane-term here" context-menu entry (per-user registry, opt-in from settings).
+- Single-instance option: a second launch opens a new tab in the running window.
+- Per-tab settings override (font size), tab rename persistence.
