@@ -95,6 +95,7 @@ struct VtParser {
     bool osc_esc;               // ESC seen inside an OSC string (looking for ST)
     u32 utf8_cp;                // UTF-8 decoder: partial code point
     u8 utf8_need;               // continuation bytes still expected
+    u8 utf8_lo, utf8_hi;        // allowed range of the next continuation byte (rejects overlongs / surrogates)
     u32 last_printed;           // for REP
 };
 
