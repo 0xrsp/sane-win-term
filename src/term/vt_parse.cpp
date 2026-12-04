@@ -255,7 +255,7 @@ void term_feed(Term* t, const u8* data, u64 len) {
         if (p->state == VT_GROUND && p->utf8_need == 0 && *s >= 0x20 && *s < 0x7F) {
             const u8* r = s + 1;
             while (r < end && *r >= 0x20 && *r < 0x7F) ++r;
-            const bool fast = t->cursor.charset_g0 == 0 && (t->modes & (MODE_AUTOWRAP | MODE_INSERT)) == MODE_AUTOWRAP;
+            const bool fast = t->cursor.charset_g0 == 0 && (t->modes & MODE_AUTOWRAP);
             while (s < r) {
                 const u32 n = r - s > (1u << 30) ? (1u << 30) : (u32)(r - s);
                 if (fast) scr_print_ascii(t, s, n);

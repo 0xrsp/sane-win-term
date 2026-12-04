@@ -49,7 +49,8 @@ inline void fill_cells(Cell* c, u32 n, Cell v) {
 // ---- screen.cpp ----
 
 void scr_print(Term* t, u32 cp);
-void scr_print_ascii(Term* t, const u8* s, u32 n);     // needs: ASCII charset, autowrap on, insert mode off
+void scr_print_ascii(Term* t, const u8* s, u32 n);     // needs: ASCII charset, autowrap on (n >= 1)
+void scr_repeat(Term* t, u32 cp, u32 count);            // REP: count × scr_print(cp), linear work
 void scr_index(Term* t);                                // IND: down one line, scrolling the region at its bottom
 void scr_reverse_index(Term* t);                        // RI
 void scr_newline(Term* t);                              // LF / VT / FF (CR too in LNM)
