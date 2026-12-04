@@ -4,6 +4,8 @@
 // Owner: agent E (view + input).
 #include "core/types.h"
 
+namespace sane {
+
 struct Term;
 
 enum KeyMods : u8 {
@@ -50,3 +52,5 @@ enum InputVk : u32 {
     IVK_OEM_1 = 0xBA, IVK_OEM_2 = 0xBF, IVK_OEM_3 = 0xC0, IVK_OEM_4 = 0xDB, IVK_OEM_5 = 0xDC, IVK_OEM_6 = 0xDD,
     IVK_OEM_MINUS = 0xBD,
 };
+
+}  // namespace sane

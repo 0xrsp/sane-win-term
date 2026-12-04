@@ -6,6 +6,8 @@
 #include <string.h>
 #include <wchar.h>
 
+using namespace sane;
+
 static bool block_has(const Vec<wchar_t>& v, const wchar_t* entry) {
     for (u32 i = 0; i < v.count && v.data[i];) {
         const wchar_t* s = v.data + i;

@@ -2,6 +2,8 @@
 #include "term/term_internal.h"
 #include <stdio.h>
 
+namespace sane {
+
 namespace {
 
 // Parameter `i`, `def` when missing or 0 (VT convention for counts / coordinates).
@@ -339,3 +341,5 @@ void vt_csi_dispatch(Term* t, u8 final) {
     default: break;     // 't' window ops and the rest are ignored
     }
 }
+
+}  // namespace sane

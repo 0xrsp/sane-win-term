@@ -5,9 +5,13 @@
 // Owner: agent C (config + shells).
 #include "core/types.h"
 
+namespace sane {
+
 enum SettingsPage : u8 { SETTINGS_GENERAL, SETTINGS_STARTUP, SETTINGS_BOOKMARKS, SETTINGS_PROFILES, SETTINGS_APPEARANCE };
 
 void settings_ui_open(u8 page);     // SettingsPage
 bool settings_ui_is_open();
 bool settings_ui_has_focus();       // the window (or one of its popups) had keyboard focus in the last drawn frame
 void settings_ui_draw();            // every frame (no-op while closed)
+
+}  // namespace sane

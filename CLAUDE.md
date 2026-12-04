@@ -2,7 +2,9 @@
 
 Lightweight tabbed terminal for Windows (ConEmu-like): tabs hosting cmd / PowerShell / Git Bash / WSL / custom
 shells through ConPTY, admin tabs through an elevated broker, bookmarked start directories, a default shell + default
-directory. C++ / CMake / clang-cl, Dear ImGui (Win32 + D3D11) for the GUI. Architecture and decisions live in
+directory. C++ / CMake / clang-cl, Dear ImGui (Win32 + D3D11) for the GUI. Also a static library (`sane_term`, public
+header `include/sane_term.h`) that other ImGui apps embed as a git submodule (first: `K:\source\multi-acc-ade`);
+sane-term.exe is a host of that library like any other (DESIGN.md §13). Architecture and decisions live in
 [docs/DESIGN.md](docs/DESIGN.md) — read it first and keep it updated (decision log §10). What is left to do is in
 [docs/PLAN.md](docs/PLAN.md): add items there and remove them when they land. Conventions follow
 `K:\source\peregrine-decomp` (and `K:\source\ez-pc-bench`).
@@ -29,8 +31,13 @@ directory. C++ / CMake / clang-cl, Dear ImGui (Win32 + D3D11) for the GUI. Archi
   strings, malformed input degrades, never crashes or hangs.
 - `src/term` stays pure (no `<windows.h>`): it is unit-tested with byte strings.
 - No central lists to edit: CMake picks up sources by glob (`src/{core,term,pty,shell,config}/*.cpp` join
-  `sane_core`, `src/app/*.cpp` the GUI, `tests/*.cpp` the test runner, extra build pieces in `cmake/*.cmake`);
-  tests self-register with `TEST(fn, "label")` (`tests/test.h`).
+  `sane_core`, `src/ui/*.cpp` the library `sane_term`, `src/app/*.cpp` sane-term.exe, `src/broker` the standalone
+  broker exe, `tests/*.cpp` the test runner, extra build pieces in `cmake/*.cmake`); tests self-register with
+  `TEST(fn, "label")` (`tests/test.h`).
+- It is linked into other programs: all code lives in `namespace sane` (new files too: open it after the includes),
+  `src/` stays a private include path, only `include/sane_term.h` is public. Nothing in `src/ui` may assume it owns
+  the window, the ImGui style or the process (that's `src/app`); host services go through `ui/host.h`. The library
+  must keep building as a subproject (`add_subdirectory`) next to a host's own `imgui` target.
 - ODR: types local to one `.cpp` go in an anonymous namespace; header types are unique project-wide.
 - Use Win32 APIs directly. No dependencies beyond Dear ImGui, Inter (vendored) and the Windows SDK without
   discussing first. Vendored code in `third_party/` is never edited by hand (update procedure in
@@ -43,12 +50,12 @@ directory. C++ / CMake / clang-cl, Dear ImGui (Win32 + D3D11) for the GUI. Archi
   `cmake --build --preset release -- -j 6` (or `debug`). Keep both presets warning-free.
 - Tests: `build/release/sane-term-tests.exe [filter] [-v]`. Must pass before committing finished work. Tests that
   start processes use only non-elevated ones (never trigger a UAC prompt from a test or script).
-- GUI: `build/release/sane-term.exe`. Dev flags (DESIGN.md §9): `--type "<text>"`, `--shot <png> --after <ms>`,
-  `--exit-after <ms>`, `--open <what>`, `--tabs N`, `--fake-admin N`, `--look-active` work only with
-  `SANE_TERM_DEV=1` in the environment (PowerShell: `$env:SANE_TERM_DEV=1`); without it they are ignored. User
-  flags: `--ini none|<file>`, `--profile <id> [--admin] [--dir <path>]`, `--maximized`, `--theme`. Always pass
-  `--ini none` (or a scratch file) in scripted runs so the user's settings are never touched. `--type` never types
-  into an admin tab. The process denies same-user debuggers / `Stop-Process` without `-Force` (hardening.cpp): to
+- GUI: `build/release/sane-term.exe` (+ `sane-term-broker.exe`: the elevated helper for embedding hosts). Dev
+  flags (DESIGN.md §9): `--type "<text>"`, `--shot <png> --after <ms>`, `--exit-after <ms>`, `--open <what>`,
+  `--tabs N`, `--fake-admin N`, `--look-active` work only with `SANE_TERM_DEV=1` in the environment (PowerShell:
+  `$env:SANE_TERM_DEV=1`); without it they are ignored. User flags: `--ini none|<file>`, `--profile <id>
+  [--admin] [--dir <path>]`, `--maximized`, `--theme`. Always pass `--ini none` (or a scratch file) in scripted runs
+  so the user's settings are never touched. `--type` never types into an admin tab. The process denies same-user debuggers / `Stop-Process` without `-Force` (hardening.cpp): to
   stop a GUI you started, use the handle you got from starting it (`$p.Kill()`) or `taskkill /PID`.
 - Screenshots of the GUI for checking: capture only the app window (`--shot`, PrintWindow), never the whole screen.
   Never close a sane-term window the user has open — build with the other preset if the exe is locked.

@@ -6,6 +6,8 @@
 #include <stdio.h>
 #include <string.h>
 
+using namespace sane;
+
 inline void feed(Term* t, const char* s) {
     term_feed(t, (const u8*)s, strlen(s));
 }

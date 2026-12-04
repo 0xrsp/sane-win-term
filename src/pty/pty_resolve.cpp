@@ -6,6 +6,8 @@
 #include <string.h>
 #include <wchar.h>
 
+namespace sane {
+
 constexpr u32 MAX_CANDIDATES = 64;      // unquoted absolute path: program ends at one of the first 64 spaces
 constexpr u32 MAX_EXT_LEN = 16;
 
@@ -182,3 +184,5 @@ ResolveResult resolve_program(const wchar_t* cmdline, const wchar_t* dirs, const
     }
     return RESOLVE_OK;
 }
+
+}  // namespace sane

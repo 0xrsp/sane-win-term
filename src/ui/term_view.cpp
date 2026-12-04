@@ -1,12 +1,12 @@
 // Terminal view: draws a Tab's Term with the ImGui draw list (per-cell glyph placement on a pixel-snapped grid),
 // mouse selection / reporting, scrollback, clipboard, resize → term + pty (DESIGN.md §8).
-#include "app/term_view.h"
-#include "app/app.h"
-#include "app/box_glyphs.h"
-#include "app/schemes.h"
-#include "app/tabs.h"
-#include "app/theme.h"
-#include "app/ui_draw.h"
+#include "ui/term_view.h"
+#include "ui/host.h"
+#include "ui/box_glyphs.h"
+#include "ui/schemes.h"
+#include "ui/tabs.h"
+#include "ui/theme.h"
+#include "ui/ui_draw.h"
 #include "core/timer.h"
 #include "imgui.h"
 #include "term/input.h"
@@ -15,6 +15,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <windows.h>
+
+namespace sane {
 
 namespace {
 
@@ -964,10 +966,13 @@ void term_view_draw(Tab* tab, bool focused) {
     }
 
     // The terminal font follows the DPI only, not the interface zoom: PushFont sizes are multiplied by the style's
-    // chrome scale (theme_scale() = DPI × zoom), so ask for the DPI-scaled pixel size divided by it.
+    // font scales (FontScaleDpi = the chrome scale, DPI × zoom; an embedding host may also set FontScaleMain), so ask
+    // for the DPI-scaled pixel size divided by them.
     const f32 size = g_config.font_size >= 4.0f ? g_config.font_size : 15.0f;
     const f32 dpi = app_dpi_scale() > 0.0f ? app_dpi_scale() : 1.0f;
-    ImGui::PushFont(g_fonts.mono, roundf(size * dpi) / theme_scale());
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const f32 font_scale = style.FontScaleMain * style.FontScaleDpi;
+    ImGui::PushFont(g_fonts.mono, roundf(size * dpi) / (font_scale > 0.0f ? font_scale : 1.0f));
     Metrics m;
     compute_metrics(&m);
 
@@ -1038,3 +1043,5 @@ void term_view_draw(Tab* tab, bool focused) {
     ImGui::PopID();
     ImGui::PopFont();
 }
+
+}  // namespace sane

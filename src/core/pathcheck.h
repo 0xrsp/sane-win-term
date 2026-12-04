@@ -11,6 +11,8 @@
 // UTF-8; the characters Windows forbids in names (" * < > ? | and ':' after the drive); '%' (a saved path would be
 // %VAR%-expanded later); segments ending in '.' or ' '; DOS device names (CON, NUL, COM1, LPT1, ...); "@SSL" /
 // "DavWWWRoot". Pure string check: no filesystem access.
+namespace sane {
+
 bool path_check_local(const char* in, char* out, u32 cap);
 // A POSIX absolute path for a WSL tab ("/...", not "//..."), normalized the same way ("/.." stays "/"). Rejects
 // backslashes, '"', '%', control and bidi / format characters, invalid UTF-8. Pure.
@@ -26,3 +28,5 @@ bool path_drive_is_local(const char* checked);
 // UI-thread folder check: false for an empty path, true without touching the filesystem when path_may_be_remote
 // ("unknown, assume it's there"), else path_is_dir.
 bool path_dir_ok_nonblocking(const char* p);
+
+}  // namespace sane

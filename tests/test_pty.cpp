@@ -11,6 +11,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+using namespace sane;
+
 namespace {
 struct Capture {
     CRITICAL_SECTION cs;
@@ -463,6 +465,21 @@ TEST(test_pty_broker, "pty: elevated sessions through the broker (no UAC)") {
     CHECKF(f.exit_code == 0xFFFFFFFF && strstr(f.error, "program-xyz"), "error '%s'", f.error);
     close_checked(pf, &f);
     cap_free(&f);
+}
+
+TEST(test_pty_broker_exe, "pty: elevated sessions through sane-term-broker.exe (no UAC)") {
+    if (pty_process_elevated()) return;
+    pty_test_broker_without_uac(test_broker_exe());
+    Capture a;
+    cap_init(&a);
+    Pty* pa = spawn(&a, "cmd.exe /c echo [%ST_BROKER_VAR%]", nullptr, "ST_BROKER_VAR=via-helper", true);
+    CHECK(pa && pty_is_elevated(pa));
+    CHECKF(wait_text(&a, "[via-helper]"), "no output through sane-term-broker.exe");
+    CHECK(wait_exit(&a));
+    CHECKF(a.exit_code == 0 && !a.error[0], "exit %u '%s'", a.exit_code, a.error);
+    close_checked(pa, &a);
+    cap_free(&a);
+    pty_test_broker_without_uac(test_gui_exe());
 }
 
 // Brokers this process started that still run (child sane-term.exe processes). Returns how many; the first in *pid.

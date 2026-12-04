@@ -1,11 +1,13 @@
 // Process hardening (hardening.h). The thread DACLs are set per thread (TLS callback) rather than through the
 // token's default DACL: child processes inherit a copy of the token, so a restricted default DACL would end up on
 // every shell, its children and their named objects (events, sections, ...), breaking debuggers and IPC there.
-#include "app/hardening.h"
+#include "core/hardening.h"
 #include "core/types.h"
 #include <windows.h>
 #include <tlhelp32.h>
 #include <atomic>
+
+namespace sane {
 
 namespace {
 // An absolute security descriptor with its DACL.
@@ -103,3 +105,5 @@ bool harden_process() {
     ok = protect(GetCurrentProcess(), &s_process_sd) && ok;
     return ok;
 }
+
+}  // namespace sane

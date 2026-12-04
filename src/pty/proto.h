@@ -6,6 +6,8 @@
 #include "core/types.h"
 #include "core/vec.h"
 
+namespace sane {
+
 enum ProtoType : u8 {
     // GUI -> broker
     PROTO_SPAWN = 1,            // u32 cols, u32 rows, str cmdline, str cwd, str env (str = u32 length + UTF-8)
@@ -69,3 +71,5 @@ bool proto_write_spawn(Vec<u8>* out, u32 session, const ProtoSpawnMsg* m);
 
 void proto_put_header(u8* out, u32 session, u8 type, u32 len);     // out: PROTO_HEADER_SIZE bytes
 u32 proto_get_u32(const u8* p);
+
+}  // namespace sane

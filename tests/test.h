@@ -4,6 +4,8 @@
 // New test files (tests/*.cpp) need no other edit. Run: sane-term-tests [filter] [-v]
 #include "core/types.h"
 
+using namespace sane;
+
 extern u32 g_checks, g_failures;
 extern bool g_verbose;
 
@@ -41,3 +43,5 @@ struct TestAutoReg {
 const wchar_t* test_temp_path(const wchar_t* name, wchar_t* buf, u32 cap);
 // Path of the GUI exe (for tests that start it with --pty-broker).
 const wchar_t* test_gui_exe();
+// sane-term-broker.exe (the elevated helper on its own, for embedding hosts).
+const wchar_t* test_broker_exe();

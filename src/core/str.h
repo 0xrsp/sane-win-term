@@ -4,6 +4,8 @@
 
 // Return the output length in units (0 on failure or empty input); the output is always NUL-terminated
 // (truncated at a code point boundary when it doesn't fit).
+namespace sane {
+
 u32 utf8_from_wide(char* out, u32 cap, const wchar_t* s);
 u32 wide_from_utf8(wchar_t* out, u32 cap, const char* s);
 
@@ -27,3 +29,5 @@ bool path_is_file(const char* path8);
 bool path_is_network(const char* path8);
 // True for "X:\..." / "X:/..." and "\\..." / "//..." (not "X:foo", "\foo" or relative names).
 bool path_is_absolute(const char* path8);
+
+}  // namespace sane

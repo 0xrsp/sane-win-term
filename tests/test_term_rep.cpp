@@ -3,6 +3,8 @@
 #include "core/timer.h"
 #include "test_term_util.h"
 
+using namespace sane;
+
 namespace {
 
 u32 rng_next(u32* s) {      // xorshift32

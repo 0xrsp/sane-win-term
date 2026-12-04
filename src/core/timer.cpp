@@ -1,6 +1,8 @@
 #include "core/timer.h"
 #include <windows.h>
 
+namespace sane {
+
 f64 timer_now() {
     static f64 inv_freq;
     if (inv_freq == 0.0) {
@@ -12,3 +14,5 @@ f64 timer_now() {
     QueryPerformanceCounter(&c);
     return (f64)c.QuadPart * inv_freq;
 }
+
+}  // namespace sane

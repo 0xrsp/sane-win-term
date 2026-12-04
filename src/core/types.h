@@ -2,6 +2,8 @@
 #include <stdint.h>
 #include <stddef.h>
 
+namespace sane {
+
 typedef uint8_t  u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
@@ -19,3 +21,5 @@ typedef double   f64;
 constexpr u64 KiB = 1024ull;
 constexpr u64 MiB = 1024ull * KiB;
 constexpr u64 GiB = 1024ull * MiB;
+
+}  // namespace sane

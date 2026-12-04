@@ -4,6 +4,8 @@
 #include "core/types.h"
 #include "imgui.h"
 
+namespace sane {
+
 struct ThemeFonts {
     ImFont* regular;    // Inter Regular (embedded), Segoe UI fallback
     ImFont* semibold;   // Segoe UI Semibold (headings), else = regular
@@ -28,10 +30,16 @@ struct Palette {
 extern Palette g_pal;
 
 void theme_load_fonts();
+// Embedded hosts (sane_term.h: set_fonts): their fonts; null members are loaded from %WINDIR%\Fonts as
+// theme_load_fonts does (Segoe UI instead of the embedded Inter).
+void theme_use_fonts(const ThemeFonts* given);
 // `scale` = the UI chrome scale: window DPI scale × interface zoom (Config.ui_scale). Every chrome size (style,
 // UI fonts, title row, menus, settings, dialogs) derives from it through theme_scale() / ui_px(); the terminal
 // text does not (term_view sizes it from the DPI alone).
 void theme_apply_style(f32 scale);
+// Embedded hosts (sane_term.h: set_look): the palette of the light / dark theme and the chrome scale, without
+// touching the host's ImGui style.
+void theme_set_embedded(bool dark, f32 scale);
 u32 theme_count();
 const char* theme_id(u32 i);            // "system", "light", "dark"
 const char* theme_name(u32 i);          // "Follow Windows", "Light", "Dark"
@@ -43,3 +51,5 @@ void theme_bg_rgb(f32 out[3]);          // page color (clear color / window clas
 void theme_help(const char* text);      // tooltip for the item just drawn
 f32 theme_scale();                      // chrome scale (DPI × zoom) last passed to theme_apply_style
 ImVec4 theme_mix(ImVec4 a, ImVec4 b, f32 t);
+
+}  // namespace sane

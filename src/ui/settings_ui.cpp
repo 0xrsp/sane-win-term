@@ -1,12 +1,12 @@
 // Settings window (Ctrl+, / ⚙): General, Startup, Bookmarks, Profiles, Appearance. Edits g_config live and calls
 // app_config_changed() after every change (the app debounces saving). Own header row (title + ×), a sidebar of
 // page names (no fills), the page on the right (ui_draw.h widgets).
-#include "app/settings_ui.h"
-#include "app/app.h"
-#include "app/schemes.h"
-#include "app/tabs.h"
-#include "app/theme.h"
-#include "app/ui_draw.h"
+#include "ui/settings_ui.h"
+#include "ui/host.h"
+#include "ui/schemes.h"
+#include "ui/tabs.h"
+#include "ui/theme.h"
+#include "ui/ui_draw.h"
 #include "config/config.h"
 #include "core/str.h"
 #include "core/timer.h"
@@ -16,6 +16,8 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+
+namespace sane {
 
 namespace {
 
@@ -832,10 +834,8 @@ static void draw_scheme_preview(const ColorScheme* s) {
     draw_swatches(dl, ImVec2(p.x + pad, p.y + pad + lh * 3.0f + floorf(fs * 0.4f)), floorf(lh * 0.9f), s);
 }
 
-static void draw_appearance() {
-    const f32 fs = ImGui::GetFontSize();
-    const f32 label_w = label_width();
-
+// Theme and interface zoom: only sane-term.exe's own (embedded, the host's style rules).
+static void draw_window_look(f32 fs, f32 label_w) {
     ui_section("Window");
     row_label("Theme", label_w);
     u32 theme = 0;
@@ -878,6 +878,12 @@ static void draw_appearance() {
     row_indent(label_w);
     hint_text("Scales the title bar, tabs, menus, this window and dialogs. The terminal text keeps its own font size "
               "(below).");
+}
+
+static void draw_appearance() {
+    const f32 fs = ImGui::GetFontSize();
+    const f32 label_w = label_width();
+    if (app_standalone()) draw_window_look(fs, label_w);
 
     ui_section("Terminal");
     const ColorScheme* cur = scheme_find(g_config.scheme);
@@ -981,7 +987,7 @@ void settings_ui_draw() {
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking |
                                    ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-    const bool visible = ImGui::Begin("Settings", nullptr, flags);
+    const bool visible = ImGui::Begin("Settings##sane_settings", nullptr, flags);    // a host may have a "Settings" too
     ImGui::PopStyleVar();
     s_win_pos = ImGui::GetWindowPos();
     s_win_size = ImGui::GetWindowSize();
@@ -1030,3 +1036,5 @@ void settings_ui_draw() {
     }
     ImGui::End();
 }
+
+}  // namespace sane

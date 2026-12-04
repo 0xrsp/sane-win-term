@@ -8,6 +8,8 @@
 #include <stdlib.h>
 #include <wchar.h>
 
+namespace sane {
+
 namespace {
 constexpr u64 CONFIG_FILE_MAX = 1 * MiB;    // a real config is a few KiB; anything bigger is not ours
 constexpr u32 WPATH_MAX = 4096;
@@ -189,3 +191,5 @@ bool config_save(const Config* c, const wchar_t* path) {
     vec_free(&text);
     return ok;
 }
+
+}  // namespace sane

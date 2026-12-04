@@ -7,6 +7,8 @@
 // ---- cells ---------------------------------------------------------------------------------------------
 
 // Colors are tagged so a scheme change recolors existing output: resolve with the active scheme when drawing.
+namespace sane {
+
 constexpr u32 COLOR_DEFAULT = 0;                      // the scheme's default fg / bg
 constexpr u32 COLOR_TAG_INDEX = 1u << 24;             // low 8 bits: palette index 0..255
 constexpr u32 COLOR_TAG_RGB = 2u << 24;               // low 24 bits: 0xRRGGBB
@@ -193,3 +195,5 @@ void term_line_at(const Term* t, TermPos p, TermPos* a, TermPos* b);
 
 // 0 (combining / zero-width / control), 1, or 2 (East Asian wide / fullwidth, emoji presentation).
 u32 char_width(u32 cp);
+
+}  // namespace sane

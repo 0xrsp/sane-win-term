@@ -2,6 +2,8 @@
 #include "term/term_internal.h"
 #include <string.h>
 
+namespace sane {
+
 namespace {
 
 // DEC special graphics for 0x5F..0x7E (ESC ( 0).
@@ -443,3 +445,5 @@ void scr_reply(Term* t, const char* s, u32 n) {
     if (t->reply.count + n > TERM_REPLY_MAX) return;    // the child isn't reading its replies: drop
     vec_append(&t->reply, (const u8*)s, n);
 }
+
+}  // namespace sane

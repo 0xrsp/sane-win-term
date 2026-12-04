@@ -5,6 +5,8 @@
 #include "core/types.h"
 #include "imgui.h"
 
+namespace sane {
+
 enum UiIcon : u8 { UI_ICON_GEAR, UI_ICON_PLUS, UI_ICON_CLOSE, UI_ICON_UP, UI_ICON_DOWN, UI_ICON_LEFT, UI_ICON_RIGHT };
 
 // ---- drawing -----------------------------------------------------------------------------------------------
@@ -59,3 +61,5 @@ bool ui_begin_menu(const char* id, ImGuiWindowFlags flags = 0);     // BeginPopu
 // Dialog header row: title (semibold, larger) on the left, × on the right edge of `width` (0 = the available
 // width). Returns true when × was clicked.
 bool ui_dialog_header(const char* title, f32 width = 0.0f);
+
+}  // namespace sane

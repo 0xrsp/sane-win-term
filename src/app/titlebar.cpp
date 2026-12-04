@@ -5,11 +5,13 @@
 // WM_NCMOUSEMOVE / WM_NCLBUTTON* / WM_NCMOUSELEAVE, and DefWindowProc never sees a click on them (it would draw the
 // classic buttons).
 #include "app/titlebar.h"
-#include "app/app.h"
-#include "app/theme.h"
+#include "ui/host.h"
+#include "ui/theme.h"
 #include "imgui_internal.h"
 #include <windowsx.h>
 #include <math.h>
+
+namespace sane {
 
 namespace {
 struct HitRect {
@@ -259,3 +261,5 @@ void titlebar_end_frame(const ImGuiWindow* main) {
     }
     s_tb.pub = l;
 }
+
+}  // namespace sane

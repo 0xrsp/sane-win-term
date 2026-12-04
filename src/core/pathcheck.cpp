@@ -4,6 +4,8 @@
 #include <windows.h>
 #include <string.h>
 
+namespace sane {
+
 static bool is_sep(char c, bool posix) { return c == '/' || (!posix && c == '\\'); }
 static bool is_alpha(char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); }
 static char lower(char c) { return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c; }
@@ -159,3 +161,5 @@ bool path_dir_ok_nonblocking(const char* p) {
     if (path_may_be_remote(p)) return true;
     return path_is_dir(p);
 }
+
+}  // namespace sane

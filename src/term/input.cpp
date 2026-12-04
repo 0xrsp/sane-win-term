@@ -3,6 +3,8 @@
 #include "term/term.h"
 #include <string.h>
 
+namespace sane {
+
 namespace {
 
 // Small bounded byte builder for one key / mouse report (never more than a few dozen bytes).
@@ -325,3 +327,5 @@ u32 input_focus(const Term* t, bool focused, char* out, u32 cap) {
     put_str(&s, focused ? "\x1b[I" : "\x1b[O");
     return emit(&s, out, cap);
 }
+
+}  // namespace sane

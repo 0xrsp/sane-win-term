@@ -1,11 +1,11 @@
 // New-tab menu (shell × admin × directory) and the New Tab dialog (DESIGN.md §8).
-#include "app/newtab_ui.h"
-#include "app/app.h"
-#include "app/hotkeys.h"
-#include "app/settings_ui.h"
-#include "app/tabs.h"
-#include "app/theme.h"
-#include "app/ui_draw.h"
+#include "ui/newtab_ui.h"
+#include "ui/host.h"
+#include "ui/hotkeys.h"
+#include "ui/settings_ui.h"
+#include "ui/tabs.h"
+#include "ui/theme.h"
+#include "ui/ui_draw.h"
 #include "core/pathcheck.h"
 #include "core/str.h"
 #include "pty/pty.h"
@@ -14,6 +14,8 @@
 #include <string.h>
 
 // Long paths in menus: "C:\Users\…\very\deep\folder" (keeps the head and the tail).
+namespace sane {
+
 static const char* short_path(const char* path, char* buf, u32 cap) {
     constexpr u32 MAX = 56;
     const u32 len = (u32)strlen(path);
@@ -164,7 +166,7 @@ struct NewTabDialog {
 };
 }  // namespace
 static NewTabDialog s_dlg;
-static const char* const DIALOG_ID = "New tab##newtab_dialog";
+static const char* const DIALOG_ID = "New tab##sane_newtab_dialog";
 
 void newtab_dialog_open() {
     s_dlg.open_request = true;
@@ -285,3 +287,5 @@ void newtab_dialog_draw() {
     }
     ImGui::EndPopup();
 }
+
+}  // namespace sane

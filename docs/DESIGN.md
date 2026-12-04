@@ -21,11 +21,13 @@ Non-goals (for now): splits / panes, sixel / images, ligatures, reflow on resize
 
 ```
             ┌──────────────── sane-term.exe (GUI, medium integrity) ─────────────────┐
-            │  app/main_gui    Win32 window, D3D11, ImGui loop, key routing           │
-            │  app/tabs        Tab table: Term + Pty per tab, lifecycle               │
-            │  app/term_view   renders a Term, mouse selection, scroll, clipboard    │
-            │  app/newtab_ui   "+" dropdown and New Tab dialog (shell × admin × dir)  │
-            │  app/settings_ui default shell / dir, bookmarks, custom profiles, look  │
+            │  app/main_gui    Win32 window, D3D11, ImGui loop, title bar = the host  │
+            │  ── sane_term lib (include/sane_term.h): any ImGui app can host it ──   │
+            │  ui/host*        host contract: key routing, input trust, settings file │
+            │  ui/tabs         Tab table: Term + Pty per tab, lifecycle               │
+            │  ui/term_view    renders a Term, mouse selection, scroll, clipboard     │
+            │  ui/newtab_ui    "+" dropdown and New Tab dialog (shell × admin × dir)  │
+            │  ui/settings_ui  default shell / dir, bookmarks, custom profiles, look  │
             │        │ feeds output              ▲ input bytes                        │
             │  term/  VT parser + screen + scrollback (pure, no Win32) ── tests       │
             │  pty/   ConPTY sessions (reader + exit-wait threads)                    │
@@ -48,15 +50,22 @@ Source areas (one directory each, picked up by glob — no central lists to edit
 | `src/pty` | ConPTY spawn / IO / resize / close, elevated broker + protocol, cwd query | yes | `tests/test_pty.cpp` |
 | `src/shell` | built-in profile detection (cmd, powershell, pwsh, Git Bash, WSL), command line + env | yes | `tests/test_shell.cpp` |
 | `src/config` | `Config` struct, ini parse / write (pure), file load / save | parse: no | `tests/test_config.cpp` |
-| `src/app` | GUI only (not linked into tests) | yes | dev flags (§9) |
+| `src/ui` | the terminal UI as a library: tabs, tab strip, term view, menus, settings, hotkeys, theme, host contract (§13) | yes | dev flags (§9) |
+| `src/app` | sane-term.exe only: window, D3D11, loop, title bar, dev flags | yes | dev flags (§9) |
+| `src/broker` | sane-term-broker.exe: the elevated helper alone, for embedding hosts (§13) | yes | `tests/test_pty.cpp` |
+| `include` | `sane_term.h`, the only public header (§13) | — | — |
 
-`sane_core` (static lib) = core + term + pty + shell + config; `sane-term` (GUI) and `sane-term-tests` link it.
+`sane_core` (static lib) = core + term + pty + shell + config (no ImGui); `sane_term` (static lib) = `src/ui` on top of
+it + ImGui: what a host links. `sane-term` (GUI) links `sane_term`; `sane-term-tests` and `sane-term-broker` link
+`sane_core` only. Everything is in namespace `sane`.
 
 ## 3. Build
 
 CMake ≥ 3.29 + Ninja + clang-cl + lld + llvm-rc (presets `debug`, `release`). C++20, `/EHs-c- /GR-`, `/W4`
-warning-free, static CRT. Dear ImGui (v1.93.1-docking, vendored) is built with `IMGUI_USE_WCHAR32` so every Unicode
-scalar can be a glyph. Inter Regular is embedded as an `RCDATA` resource (`src/app/gui.rc`); the terminal font comes
+warning-free, static CRT. Built on its own it makes `sane-term.exe`, `sane-term-broker.exe` and the tests; as a
+subproject of a host (`add_subdirectory`, §13) only the `sane_term` library (options `SANE_TERM_BUILD_APP` /
+`SANE_TERM_BUILD_TESTS`, default on only at top level; the broker exe builds when the host depends on it). Dear
+ImGui (v1.93.1-docking, vendored) is built with `IMGUI_USE_WCHAR32` so every Unicode scalar can be a glyph. Inter Regular is embedded as an `RCDATA` resource (`src/app/gui.rc`); the terminal font comes
 from `%WINDIR%\Fonts` (Cascadia Mono → Consolas).
 
 The app icon is deliberately simple pixel art: a square, borderless black terminal window a little wider than tall
@@ -123,6 +132,9 @@ at its own DPI (`WM_SETICON`, again on `WM_DPICHANGED`), always an exact entry, 
   GUI → broker: `SPAWN` (cols, rows, cmdline, cwd, env extras), `INPUT` (bytes), `RESIZE` (cols, rows), `CLOSE`.
   Broker → GUI: `SPAWNED` / `SPAWN_FAILED` (message), `OUTPUT` (bytes), `EXITED` (code). Lengths are bounded
   (1 MiB); a malformed frame ends the connection.
+- **Broker exe**: by default the GUI's own exe (`GetModuleFileNameW`). Embedding hosts can name another one
+  (`pty_set_broker_exe`, public `set_broker_exe`), normally `sane-term-broker.exe` — hardening + `broker_main`, linked
+  against `sane_core` only — so the host's own (bigger) exe never runs elevated.
 - **GUI already elevated**: admin tabs are local ConPTYs; normal tabs also run elevated (de-elevation is an open
   item, PLAN.md) and the new-tab menu says so.
 - `pty_spawn` for admin tabs is asynchronous: the UAC prompt runs on a worker thread; failure arrives through
@@ -192,12 +204,12 @@ Dir=K:\source                   ; empty = DefaultDir
 
 `[StartupTab]` sections (≤ 16) list the tabs opened at start-up, in order; a section without `Profile` is dropped.
 
-## 8. GUI (`src/app`)
+## 8. GUI (`src/ui`, `src/app`)
 
 - Window: `WS_OVERLAPPEDWINDOW` with our own title bar (`app/titlebar.cpp`): `WM_NCCALCSIZE` removes only the
   caption (DefWindowProc's left / right / bottom frame kept; inset by the frame thickness at the top when maximized),
   so snap, animations, the taskbar and DWM dark mode / rounded corners / border stay native. One row at the top,
-  32 px at 100 % (× the UI scale, below): our own tab strip (`app/tabbar.cpp`, bottom-aligned; drag to reorder, middle-click /
+  32 px at 100 % (× the UI scale, below): our own tab strip (`ui/tabbar.cpp`, bottom-aligned; drag to reorder, middle-click /
   × closes, right-click menu; admin tabs carry a small red "Admin" pill — a dot when the tab is too narrow; label
   `[n] <short> <title>` — n = position for Ctrl+n, drawn dimmer, short = the title's last `/` or `\` component,
   omitted for renamed tabs and path-less titles; tabs shrink to share the width down to 88 px, then the strip
@@ -215,7 +227,7 @@ Dir=K:\source                   ; empty = DefaultDir
   `WM_NCMOUSELEAVE`; DefWindowProc never sees a click on them. A click on the caption closes open ImGui popups.
   Window text (taskbar, Alt+Tab): `<active tab title> - sane-term` (`Administrator: ` prefix when elevated). The
   rest of the window is the active tab's terminal.
-- Look (`app/theme.cpp`, `app/ui_draw.cpp`): two palettes, Light and Dark; *Follow Windows* (default) picks one
+- Look (`ui/theme.cpp`, `ui/ui_draw.cpp`): two palettes, Light and Dark; *Follow Windows* (default) picks one
   from `AppsUseLightTheme` and follows `WM_SETTINGCHANGE`. One neutral ramp + one accent per mode:
 
   | | page (title row) | surface (popups, settings) | field | border / strong | text / secondary | accent |
@@ -267,7 +279,7 @@ Dir=K:\source                   ; empty = DefaultDir
 - Exit: when the process ends with code 0 the tab closes (`CloseOnExit=clean`), else it shows
   `[process exited with code N — Enter: restart, Esc: close]`. Closing the last tab closes the window.
 - Keyboard: while the terminal has focus, `WM_KEYDOWN` / `WM_SYSKEYDOWN` / `WM_CHAR` / `WM_SYSCHAR` go to the app
-  hotkey table first (`app/hotkeys.cpp`), then to `term/input.cpp`, never to ImGui. When an ImGui popup / window
+  hotkey table first (`ui/hotkeys.cpp`), then to `term/input.cpp`, never to ImGui. When an ImGui popup / window
   has focus, keys go to ImGui as usual. The routing happens in the message loop before `TranslateMessage`, so a key
   the terminal consumed makes no `WM_CHAR`. AltGr (LeftCtrl + RightAlt) counts as neither Ctrl nor Alt; modifier
   keys, Alt+F4 and Alt+Space always reach the window. On an exited / failed tab Enter restarts and Esc closes.
@@ -296,7 +308,8 @@ Dir=K:\source                   ; empty = DefaultDir
 - `build/<preset>/sane-term-tests.exe [filter] [-v]` — unit tests for term (byte streams → expected grid, cursor,
   attributes, replies), input translation, config round trips, profile command lines, and live ConPTY tests
   (`cmd.exe /c echo` → text appears in a Term; resize; exit code; broker protocol through a non-elevated broker
-  started with `--pty-broker` via `CreateProcess`, so no UAC prompt in tests).
+  started with `--pty-broker` via `CreateProcess`, so no UAC prompt in tests; the same through
+  `sane-term-broker.exe`).
 - Dev flags (`--type`, `--shot`, `--after`, `--exit-after`, `--open`, `--tabs`, `--fake-admin`, `--look-active`)
   only work with `SANE_TERM_DEV=1` in the environment; a bad / too-long `--ini`, `--shot` or `--dir` path exits with
   code 2 (never falls back to the real config); `--type` never types into an admin tab; scripted runs ignore real
@@ -328,12 +341,12 @@ Dir=K:\source                   ; empty = DefaultDir
 4. Own ini (not ImGui's ini handler as in peregrine): there is no docking layout to persist, and pure parse /
    write functions are testable.
 5. No reflow on resize: simplest correct behavior; ConPTY repaints the visible screen.
-6. Tab order lives in `app/tabs.cpp`, not in ImGui: the tab bar is not `Reorderable`; each frame ImGui's order of
+6. Tab order lives in `ui/tabs.cpp`, not in ImGui: the tab bar is not `Reorderable`; each frame ImGui's order of
    known tabs is overwritten with ours (ImGui only sorts by submission order when a tab is added), and dragging is
-   done by `app/tabbar.cpp`. So "Duplicate" can insert next to its source and hotkeys can activate any tab, with
+   done by `ui/tabbar.cpp`. So "Duplicate" can insert next to its source and hotkeys can activate any tab, with
    ImGui following via `SetSelected`. (The ImGui tab bar is gone since 12; the order still lives in tabs.cpp.)
 7. Box drawing / block elements (U+2500–U+259F) and Powerline arrows (U+E0B0–E0B3) are drawn as shapes
-   (`app/box_glyphs.cpp`), not font glyphs: font glyphs leave seams between cells and Cascadia Mono has no
+   (`ui/box_glyphs.cpp`), not font glyphs: font glyphs leave seams between cells and Cascadia Mono has no
    Powerline glyphs.
 8. Each local pty session has a writer thread with a queue (≤ 32 MiB): `pty_write` never blocks, even when the
    child doesn't read its input or when called from inside `on_output`.
@@ -352,11 +365,11 @@ Dir=K:\source                   ; empty = DefaultDir
 12. Own look instead of styled stock ImGui widgets (§8): ImGui's tab bar, combo arrow, checkbox, title bar, selectable
     and separator looks can't be made flat / Windows-11-like by colors and sizes alone, so the title row and the
     widgets that showed through are custom-drawn on ImGui's item protocol (ItemAdd / ButtonBehavior: ids, disabled
-    state, tooltips, keyboard navigation keep working) in `app/ui_draw.cpp`; plain buttons, text fields and tables
+    state, tooltips, keyboard navigation keep working) in `ui/ui_draw.cpp`; plain buttons, text fields and tables
     stay ImGui's, styled flat. The tab strip is our own (supersedes the ImGui tab bar of 6): tabs.cpp's order is
     drawn as is and selection is simply `tabs_active()`, so the order overwrite and the `SetSelected` forcing are
     gone; shrinking / scrolling and the close / middle-click / context-menu / drag behavior are reimplemented in
-    `app/tabbar.cpp`. Only Light and Dark exist (+ Follow Windows); headings use Segoe UI Semibold from
+    `ui/tabbar.cpp`. Only Light and Dark exist (+ Follow Windows); headings use Segoe UI Semibold from
     `%WINDIR%\Fonts` because Inter is embedded in one weight only. Icons are vector geometry (crisp at any DPI), not
     font glyphs. After the first round the panels went darker and flatter on the user's request ("less material"):
     surface close to the title row's darkness, no shadows, smaller radii, no filled pills / cards, hairline
@@ -369,6 +382,17 @@ Dir=K:\source                   ; empty = DefaultDir
     is the one Windows itself uses. The caption buttons, `+` and tab × stay vector: compared 1:1 at 100 / 125 / 150 %,
     the unhinted (stb_truetype) Fluent caption / plus glyphs land their 1 px strokes between pixels at some sizes
     (a grey 2 px minimize bar at 125 %, a soft `+` at 100 %), the pixel-exact vector shapes are crisp at all scales.
+
+14. sane-win-term is also a library (§13) for other ImGui apps (first: multi-acc-ade, as a git submodule, replacing
+    its own terminal fork). Everything but the window host became the `sane_term` static library; the symbols are
+    isolated with one namespace (`sane`) and private include paths rather than prefixes or a DLL (a host shares one
+    ImGui and its context with us; the code stays as it was). sane-term.exe is the first host and goes through the
+    same calls (`wnd_proc`, `dispatch_message`, `tick`, `new_frame`, the panel, `end_frame`), using internal headers
+    only for what no embedder gets: the title-row hook, its own ImGui style / interface zoom and the dev flags. The
+    library keeps owning the settings file (a host passes its path). A separate `sane-term-broker.exe` exists for hosts
+    so their exe never runs elevated; sane-term.exe stays one file and its own broker. The split was checked against
+    the previous build: `--shot` screenshots of 11 dev-flag scenarios (menus, dialogs, settings pages, admin pill,
+    light theme, maximized) are byte-identical, and so are `--type` output and the saved ini.
 
 ## 11. Implementation notes (Phase 1 interpretations)
 
@@ -401,7 +425,7 @@ same-user code trying to borrow elevation through the GUI.
   first calls of `wWinMain` (before the broker branch); linked with `/DEPENDENTLOADFLAG:0x800`, `/guard:cf`,
   `/CETCOMPAT`, `/Brepro`; d3d11 / dwmapi / d3dcompiler_47 are delay-loaded (broker mode never loads them); ImGui's
   gamepad (xinput) support is off. A DLL planted next to the exe is not loaded (verified against v0.1.0, which did).
-- **Process lockdown** (`app/hardening.cpp`, GUI and broker): the process DACL denies the same user
+- **Process lockdown** (`core/hardening.cpp`, GUI and broker): the process DACL denies the same user
   `PROCESS_DUP_HANDLE`, `VM_READ` / `VM_WRITE` / `VM_OPERATION`, `CREATE_THREAD`, `WRITE_DAC`, `READ_CONTROL`
   (an `OWNER RIGHTS` ACE removes the owner's implicit rights; query / synchronize / terminate stay, so taskkill
   works); a TLS callback + start-up sweep lock every thread the same way (the token default DACL is left alone:
@@ -432,5 +456,49 @@ same-user code trying to borrow elevation through the GUI.
   is moved to `.bad-<stamp>` instead of being overwritten; saves go through a random `CREATE_NEW` temp file; `%VAR%`
   expansion never returns truncated text.
 - **Dev flags**: need `SANE_TERM_DEV=1` (§9).
+- **Embedded** (§13): the same trust rules (the host routes its messages through `wnd_proc` / `dispatch_message`);
+  tabs the host opens through the API never prompt for elevation by themselves. The host's process isn't locked
+  down by us (CEF, debuggers): an embedded admin tab inherits whatever its host allows, so hosts that offer admin
+  tabs should use `sane-term-broker.exe` and harden what they can.
 - **Release**: SHA-256 in the release notes, `THIRD_PARTY_NOTICES.txt` attached; editor swap files are ignored
   (`.CMakeLists.txt.swp` was untracked; it stays in the v0.1.0 history by user decision). Unsigned exe (SmartScreen).
+
+## 13. Embedding (library)
+
+The terminal is also a static library for other Dear ImGui applications on Win32 (first user: multi-acc-ade, as a
+git submodule). The host adds this repository with `add_subdirectory` and links `sane_term`; `include/sane_term.h` is
+the whole contract (its header comment shows the call sequence). sane-term.exe makes the same calls (decision 14).
+
+- **Isolation**: all code is in namespace `sane`; `src/` is a private include path, so the host's own `core/str.h`,
+  `term/term.h`, `Config`, `g_config`, `str_copy` ... never meet ours. Compile flags stay private and link options
+  (CFG, CET, DLL search) stay on our exes. ImGui: the host's `imgui` target when it exists (same Dear ImGui version
+  with `IMGUI_USE_WCHAR32`: one ImGui, one context), else the vendored copy. The CRT must match (static).
+- **Host → library** (`Host`): the HWND (clipboard, folder picker parent, key routing; `set_window` when created
+  after `init`), wake-ups from any thread and timed redraws, the DPI, whether the window is active; optionally a
+  callback for "last tab closed" and the settings file (`ini_path`, default sane-term's own; `ini_none`).
+- **Per message / iteration / frame**: `wnd_proc` wraps the host's window procedure (input trust, §12);
+  `dispatch_message` replaces TranslateMessage + DispatchMessageW (key routing: hotkeys, then the shell, never ImGui,
+  while the terminal has the keyboard); `tick` every iteration (ended tabs, settings save; `tick_due_in` for the
+  wait); `new_frame` instead of `ImGui::NewFrame`; `draw` inside the host's window; `draw_windows` (settings, New tab
+  dialog); `end_frame`; `after_frame` (folder picker, outside the frame); `shutdown` before the ImGui context goes.
+- **Look**: our ImGui style is never applied: the host's style rules ImGui's widgets; ours (the strip, menus,
+  settings, dialogs) use our Light / Dark palette and the chrome scale the host passes (`set_look`: its style's
+  FontScaleDpi). Fonts: the host's (`set_fonts`), missing ones from `%WINDIR%\Fonts` (Segoe UI instead of the
+  embedded Inter; Cascadia Mono + fallbacks). The terminal text is the DPI-scaled font size divided by the host style's
+  FontScaleMain × FontScaleDpi, so a host UI zoom never changes the grid. The settings window hides Theme and
+  Interface zoom (the host's).
+- **The panel**: the tab strip at the window's cursor (32 px at 100 %, the gear at its right end, no caption
+  buttons), then the active terminal filling the rest of the content region; toasts at the bottom right of the
+  viewport. The terminal has the keyboard while the panel's (root) window has ImGui focus, no popup is open and no
+  text field is active; without tabs it keeps it for the hotkeys (Ctrl+Shift+T), and `tabs_empty` lets the host hide
+  the panel.
+- **Tabs from the host**: `open_start_tabs`, `open_profile`, and command tabs (`open_command`: command line, env,
+  title, start folder, close-on-exit; never elevated — tool sign-ins); `activate_tab`, `close_tab`, `active_title`,
+  `open_settings`, `zoom_font`. Admin tabs opened through the API wait for Enter in the tab before the UAC prompt
+  (BRK-2), like start-up tabs.
+- **Admin tabs**: `set_broker_exe` points the elevation at `sane-term-broker.exe` (target built when the host
+  depends on it; ship it next to the host's exe). An exe that serves as the broker must hand `--pty-broker` command
+  lines to `broker_main` first thing (`is_broker_command_line`), after hardening itself.
+- **Only in sane-term.exe**: the title bar and caption buttons (`app/titlebar.cpp`, through the strip's `TitleRow`
+  hook), window placement (`Window=` in the ini), theme / interface zoom, process lockdown, safe working directory,
+  dev flags.

@@ -6,4 +6,8 @@
 
 // Draws `cp` into the cell box (x, y, w, h) (whole pixels) with `col`. Returns false when `cp` is not one of
 // these characters (the caller then draws the font glyph).
+namespace sane {
+
 bool box_glyph_draw(ImDrawList* dl, u32 cp, f32 x, f32 y, f32 w, f32 h, ImU32 col);
+
+}  // namespace sane

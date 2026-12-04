@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+namespace sane {
+
 namespace {
 
 u32 clamp_u32(u32 v, u32 lo, u32 hi) {
@@ -193,3 +195,5 @@ u32 term_take_reply(Term* t, u8* out, u32 cap) {
     }
     return n;
 }
+
+}  // namespace sane

@@ -8,6 +8,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+namespace sane {
+
 struct LocalPty {
     HPCON hpc;                      // null once closed (lock)
     HANDLE input;                   // our end of the child's input pipe
@@ -309,3 +311,5 @@ void local_close(LocalPty* p) {
 u32 local_pid(const LocalPty* p) { return p->pid; }
 
 bool local_query_cwd(const LocalPty* p, char* out, u32 cap) { return process_query_cwd(p->process, out, cap); }
+
+}  // namespace sane

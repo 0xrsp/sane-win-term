@@ -8,6 +8,8 @@
 // After pty_close returns, no callback for that Pty is running or will run.
 #include "core/types.h"
 
+namespace sane {
+
 struct Pty;     // opaque
 
 struct PtySpawn {
@@ -55,10 +57,16 @@ bool pty_query_cwd(const Pty* p, char* out, u32 cap);
 // True when this process runs elevated (admin token, not filtered).
 bool pty_process_elevated();
 
-// Entry point of the elevated broker: main_gui calls it (before any UI) when the command line contains
+// Entry point of the elevated broker: the exe calls it (before any UI) when the command line contains
 // "--pty-broker"; `argv` / `argc` are the full CommandLineToArgvW result. Returns the process exit code.
 int pty_broker_main(int argc, wchar_t** argv);
+
+// The exe started elevated as the broker (it must hand "--pty-broker" command lines to pty_broker_main): `exe` (an
+// absolute path), or this process's exe when null / empty. False (unchanged) when the path is too long.
+bool pty_set_broker_exe(const wchar_t* exe);
 
 // Tests: start the broker with CreateProcess (not elevated, no UAC prompt) instead of ShellExecuteEx "runas" for
 // elevated spawns of this process. `exe` = the GUI exe that understands --pty-broker (null = this exe).
 void pty_test_broker_without_uac(const wchar_t* exe);
+
+}  // namespace sane

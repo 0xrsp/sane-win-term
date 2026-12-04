@@ -1,6 +1,8 @@
 // Box drawing / block elements / Powerline separators as shapes (see box_glyphs.h).
-#include "app/box_glyphs.h"
+#include "ui/box_glyphs.h"
 #include <math.h>
+
+namespace sane {
 
 namespace {
 
@@ -247,3 +249,5 @@ bool box_glyph_draw(ImDrawList* dl, u32 cp, f32 x, f32 y, f32 w, f32 h, ImU32 co
     for (u32 a = 0; a < 4; ++a) draw_arm(b, (Arm)a);
     return true;
 }
+
+}  // namespace sane

@@ -6,6 +6,8 @@
 #include <stdio.h>
 #include <string.h>
 
+using namespace sane;
+
 static bool ends_with_ci(const char* s, const char* suffix) {
     const size_t n = strlen(s), m = strlen(suffix);
     return n >= m && str_ieq(s + n - m, suffix);

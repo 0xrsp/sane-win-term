@@ -1,6 +1,8 @@
 #include "pty/proto.h"
 #include <string.h>
 
+namespace sane {
+
 u32 proto_get_u32(const u8* p) {
     return (u32)p[0] | ((u32)p[1] << 8) | ((u32)p[2] << 16) | ((u32)p[3] << 24);
 }
@@ -149,3 +151,5 @@ bool proto_write_spawn(Vec<u8>* out, u32 session, const ProtoSpawnMsg* m) {
     out->count = at + PROTO_HEADER_SIZE + len;
     return true;
 }
+
+}  // namespace sane

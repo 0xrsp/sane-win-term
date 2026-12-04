@@ -2,6 +2,8 @@
 // Private to src/term: screen operations shared by term.cpp, screen.cpp and the vt_*.cpp parser files.
 #include "term/term.h"
 
+namespace sane {
+
 enum VtState : u8 {
     VT_GROUND,
     VT_ESCAPE,
@@ -80,3 +82,5 @@ void scr_reply(Term* t, const char* s, u32 n);
 
 void vt_csi_dispatch(Term* t, u8 final);
 void vt_osc_dispatch(Term* t);
+
+}  // namespace sane
