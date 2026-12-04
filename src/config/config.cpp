@@ -1,29 +1,95 @@
-// STUB (Phase 0) — agent C replaces this.
+// Config defaults, bookmark helpers, directory resolution. Ini text: config_ini.cpp; file I/O: config_file.cpp.
 #include "config/config.h"
 #include "core/str.h"
+#include <windows.h>
 #include <string.h>
 
 void config_defaults(Config* c) {
     memset(c, 0, sizeof(*c));
     str_copy(c->default_profile, sizeof(c->default_profile), "cmd");
+    c->default_admin = false;
+    c->default_dir[0] = 0;
     c->font_size = 15.0f;
     str_copy(c->scheme, sizeof(c->scheme), "campbell");
     str_copy(c->theme, sizeof(c->theme), "system");
     c->scrollback = 10000;
+    c->copy_on_select = false;
     c->close_on_exit = CLOSE_CLEAN;
 }
-void config_parse(Config*, const char*, u64) {}
-bool config_write(const Config*, Vec<char>*) { return false; }
-void config_default_path(wchar_t* out, u32 cap) {
-    if (cap) out[0] = 0;
+
+// Path → UTF-16 with '/' as '\' and trailing separators dropped (but "C:\" keeps its root backslash).
+static u32 normalized_path(const char* path8, wchar_t* out, u32 cap) {
+    u32 n = wide_from_utf8(out, cap, path8);
+    for (u32 i = 0; i < n; ++i)
+        if (out[i] == L'/') out[i] = L'\\';
+    while (n > 0 && out[n - 1] == L'\\' && !(n == 3 && out[1] == L':')) out[--n] = 0;
+    return n;
 }
-bool config_load(Config* c, const wchar_t*) {
-    config_defaults(c);
-    return false;
+
+static bool same_path(const char* a, const char* b) {
+    wchar_t wa[CFG_PATH_MAX], wb[CFG_PATH_MAX];
+    const u32 na = normalized_path(a, wa, CFG_PATH_MAX);
+    const u32 nb = normalized_path(b, wb, CFG_PATH_MAX);
+    // "C:" and "C:\" name the same bookmark.
+    if (na == 3 && wa[1] == L':') wa[2] = 0;
+    if (nb == 3 && wb[1] == L':') wb[2] = 0;
+    return CompareStringOrdinal(wa, -1, wb, -1, TRUE) == CSTR_EQUAL;
 }
-bool config_save(const Config*, const wchar_t*) { return false; }
-bool config_add_bookmark(Config*, const char*, const char*) { return false; }
-void config_remove_bookmark(Config*, u32) {}
-void config_move_bookmark(Config*, u32, i32) {}
-const char* bookmark_label(const Bookmark* b, char*, u32) { return b->name; }
-void config_resolve_dir(const char* dir, char* out, u32 cap) { str_copy(out, cap, dir); }
+
+bool config_add_bookmark(Config* c, const char* name, const char* path) {
+    if (!path || !path[0] || c->bookmark_count >= BOOKMARK_MAX) return false;
+    for (u32 i = 0; i < c->bookmark_count; ++i)
+        if (same_path(c->bookmarks[i].path, path)) return false;
+    Bookmark* b = &c->bookmarks[c->bookmark_count++];
+    str_copy(b->name, sizeof(b->name), name ? name : "");
+    str_copy(b->path, sizeof(b->path), path);
+    return true;
+}
+
+void config_remove_bookmark(Config* c, u32 index) {
+    if (index >= c->bookmark_count) return;
+    memmove(&c->bookmarks[index], &c->bookmarks[index + 1], (c->bookmark_count - index - 1) * sizeof(Bookmark));
+    --c->bookmark_count;
+    memset(&c->bookmarks[c->bookmark_count], 0, sizeof(Bookmark));
+}
+
+void config_move_bookmark(Config* c, u32 index, i32 delta) {
+    if (index >= c->bookmark_count) return;
+    i64 to = (i64)index + delta;
+    if (to < 0) to = 0;
+    if (to > (i64)c->bookmark_count - 1) to = (i64)c->bookmark_count - 1;
+    const u32 dst = (u32)to;
+    if (dst == index) return;
+    const Bookmark moved = c->bookmarks[index];
+    if (dst < index) memmove(&c->bookmarks[dst + 1], &c->bookmarks[dst], (index - dst) * sizeof(Bookmark));
+    else memmove(&c->bookmarks[index], &c->bookmarks[index + 1], (dst - index) * sizeof(Bookmark));
+    c->bookmarks[dst] = moved;
+}
+
+const char* bookmark_label(const Bookmark* b, char* buf, u32 cap) {
+    if (b->name[0]) return b->name;
+    // Last component of the path, ignoring trailing separators; a bare root ("C:\") stays as it is.
+    u32 end = (u32)strnlen(b->path, sizeof(b->path));
+    while (end > 0 && (b->path[end - 1] == '\\' || b->path[end - 1] == '/')) --end;
+    u32 start = end;
+    while (start > 0 && b->path[start - 1] != '\\' && b->path[start - 1] != '/') --start;
+    const bool drive_root = start == 0 && end == 2 && b->path[1] == ':';
+    if (end == 0 || drive_root) {
+        str_copy(buf, cap, b->path);
+        return buf;
+    }
+    if (cap == 0) return buf;
+    u32 n = end - start;
+    if (n > cap - 1) n = cap - 1;
+    memcpy(buf, b->path + start, n);
+    buf[n] = 0;
+    // Don't end inside a UTF-8 sequence when truncated.
+    if (n < end - start)
+        while (n > 0 && ((u8)b->path[start + n] & 0xC0) == 0x80) buf[--n] = 0;
+    return buf;
+}
+
+void config_resolve_dir(const char* dir, char* out, u32 cap) {
+    const char* src = dir && dir[0] ? dir : "%USERPROFILE%";
+    if (!str_expand_env(out, cap, src)) str_copy(out, cap, src);
+}
