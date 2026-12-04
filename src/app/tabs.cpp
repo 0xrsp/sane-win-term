@@ -10,6 +10,7 @@
 #include "core/pathcheck.h"
 #include "core/str.h"
 #include "core/textclean.h"
+#include "core/timer.h"
 #include <new>
 #include <stdio.h>
 #include <stdlib.h>
@@ -82,10 +83,28 @@ static void sync_meta(Tab* t) {
     term->cwd_changed = false;
 }
 
+// Output is fed in slices (term_feed keeps its parser state across calls), and the lock is released for a moment
+// whenever it has been held for a few ms, so a hostile or huge stream on a big grid (each scroll / clear costs
+// rows x cols) can't keep the UI thread from drawing (security review TERM-4).
 static void on_output(void* user, const u8* data, u32 len) {
     Tab* t = (Tab*)user;
+    constexpr u32 SLICE = 1024;
+    constexpr f64 HOLD_MAX = 0.004;
     AcquireSRWLockExclusive(&t->lock);
-    term_feed(&t->term, data, len);
+    f64 held_since = timer_now();
+    for (u32 off = 0; off < len;) {
+        const u32 n = len - off < SLICE ? len - off : SLICE;
+        term_feed(&t->term, data + off, n);
+        off += n;
+        if (off < len && timer_now() - held_since > HOLD_MAX) {
+            sync_meta(t);
+            ReleaseSRWLockExclusive(&t->lock);
+            app_wake();
+            SwitchToThread();
+            AcquireSRWLockExclusive(&t->lock);
+            held_since = timer_now();
+        }
+    }
     sync_meta(t);
     ReleaseSRWLockExclusive(&t->lock);
     t->had_output.store(true);
@@ -202,7 +221,8 @@ static Tab* tab_create(const Profile* p, bool admin, const char* start_dir) {
 
 Tab* tabs_open(const Profile* p, bool admin, const char* dir) {
     char resolved[CFG_PATH_MAX];
-    config_resolve_dir(dir && *dir ? dir : g_config.default_dir, resolved, sizeof(resolved));
+    if (!config_resolve_dir(dir && *dir ? dir : g_config.default_dir, resolved, sizeof(resolved)))
+        tabbar_notify("Start directory too long after expanding %VARIABLES%; using your home folder");
     return tab_create(p, admin, resolved);
 }
 
