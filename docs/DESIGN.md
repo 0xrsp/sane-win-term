@@ -108,13 +108,17 @@ at its own DPI (`WM_SETICON`, again on `WM_DPICHANGED`), always an exact entry, 
   process handle: when the child exits, `ClosePseudoConsole` is called **while the reader keeps draining** (it blocks
   otherwise), then the reader sees EOF and `on_exit(code)` fires last.
 - **Admin tabs** (GUI not elevated): one **broker** per GUI instance — the same exe started with
-  `ShellExecuteExW("runas", "--pty-broker <pipe> <gui-pid>")` the first time an admin tab is opened (one UAC
-  prompt per app run; declined → the tab shows the error). The GUI creates the named pipe
-  `\\.\pipe\sane-term-<gui-pid>-<random 128 bit>` (one instance, `FILE_FLAG_FIRST_PIPE_INSTANCE`,
-  `PIPE_REJECT_REMOTE_CLIENTS`) and the broker connects as the client; the GUI checks
-  `GetNamedPipeClientProcessId` == the broker it launched, the broker checks `GetNamedPipeServerProcessId` == the
-  `<gui-pid>` argument and exits when that process exits. The broker never listens for other clients, so no other
-  process can ask it to start elevated programs.
+  `ShellExecuteExW("runas", "--pty-broker <pipe> <gui-pid> <gui-creation-filetime-hex16>")` when an admin session
+  is needed. It lives only while an admin session is pending, starting or running: when the last one closes or its
+  child exits, the GUI closes the pipe and the broker exits, so the next admin tab asks UAC again (declined → the tab
+  shows the error). The GUI creates the named pipe `\\.\pipe\sane-term-<gui-pid>-<random 128 bit>` (one instance,
+  `FILE_FLAG_FIRST_PIPE_INSTANCE`, `PIPE_REJECT_REMOTE_CLIENTS`, DACL: current user + Administrators only) and the
+  broker connects as the client (`SECURITY_IDENTIFICATION`); the GUI checks `GetNamedPipeClientProcessId` == the
+  broker it launched (impostor clients are disconnected), the broker validates its argv strictly, checks
+  `GetNamedPipeServerProcessId` == `<gui-pid>` and the GUI's creation time (PID reuse), and exits when the GUI exits.
+  These checks stop impostor *connections*; they don't stop same-user code acting *through* the GUI while an admin
+  session is live (posted / injected input, handle duplication, injection) — the mixed-window design accepts that
+  residual risk and narrows it (§12).
 - Framed protocol (both directions, little endian): `u32 session, u8 type, u32 length, payload`.
   GUI → broker: `SPAWN` (cols, rows, cmdline, cwd, env extras), `INPUT` (bytes), `RESIZE` (cols, rows), `CLOSE`.
   Broker → GUI: `SPAWNED` / `SPAWN_FAILED` (message), `OUTPUT` (bytes), `EXITED` (code). Lengths are bounded
@@ -123,10 +127,18 @@ at its own DPI (`WM_SETICON`, again on `WM_DPICHANGED`), always an exact entry, 
   item, PLAN.md) and the new-tab menu says so.
 - `pty_spawn` for admin tabs is asynchronous: the UAC prompt runs on a worker thread; failure arrives through
   `on_exit` with an error string.
-- Current directory of a tab (for "Duplicate tab" and "Bookmark this directory"): the last OSC 7 / 9;9 the shell
-  reported, else (local tabs) the child's PEB `CurrentDirectory` via `NtQueryInformationProcess` +
-  `ReadProcessMemory`. PowerShell's location ≠ its process directory, so the prompt snippet for OSC 9;9 is shown in
-  the settings window.
+- Current directory of a tab (for "Duplicate tab" and "Bookmark this directory"): cmd / Git Bash / custom tabs use
+  the child's PEB `CurrentDirectory` (`NtQueryInformationProcess` + `ReadProcessMemory`), then OSC 7 / 9;9, then
+  the start dir; PowerShell / pwsh / WSL (whose location ≠ the process directory) use OSC first. Shell-reported
+  paths are untrusted (§12): only local drive paths (`X:\…`, not on a network drive) or POSIX paths for WSL, used
+  literally (never `%VAR%`-expanded), never probed on the UI thread. Admin tabs never take an OSC-reported
+  directory (PEB of a local elevated GUI's child, else the start dir).
+- Program resolution (`pty_resolve.cpp`): a bare program name is searched in System32, the Windows directory and
+  absolute PATH entries only (never the exe directory or the current directory) and passed as `lpApplicationName`;
+  relative paths with a directory part are refused; an unquoted path with spaces uses the longest existing match
+  (admin sessions refuse it). Children without a start dir start in `%USERPROFILE%`. Elevated children get
+  `NoDefaultCurrentDirectoryInExePath=1` and lose injection-prone variables (`COR_*` profiler, `CORECLR_*`,
+  `DOTNET_STARTUP_HOOKS`, `NODE_OPTIONS`, `BASH_ENV`, `ENV`, `PYTHONSTARTUP`, `PYTHONINSPECT`, `PERL5OPT`, `RUBYOPT`).
 
 ## 6. Shell profiles (`src/shell`)
 
@@ -285,7 +297,11 @@ Dir=K:\source                   ; empty = DefaultDir
   attributes, replies), input translation, config round trips, profile command lines, and live ConPTY tests
   (`cmd.exe /c echo` → text appears in a Term; resize; exit code; broker protocol through a non-elevated broker
   started with `--pty-broker` via `CreateProcess`, so no UAC prompt in tests).
-- GUI dev flags: `--ini <file>` (use this config; `none` = defaults, nothing saved), `--type "<text>"` (sent to
+- Dev flags (`--type`, `--shot`, `--after`, `--exit-after`, `--open`, `--tabs`, `--fake-admin`, `--look-active`)
+  only work with `SANE_TERM_DEV=1` in the environment; a bad / too-long `--ini`, `--shot` or `--dir` path exits with
+  code 2 (never falls back to the real config); `--type` never types into an admin tab; scripted runs ignore real
+  keyboard and mouse input.
+- GUI flags: `--ini <file>` (use this config; `none` = defaults, nothing saved), `--type "<text>"` (sent to
   the first tab once it runs; `\r`, `\n`, `\e`, `\t` escapes), `--shot <file.png> [--after <ms>]` (PrintWindow of the
   app window only), `--exit-after <ms>`, `--profile <id> [--admin] [--dir <path>]` (initial tab instead of the
   defaults and the start-up list; also the user-facing command line), `--open
@@ -305,8 +321,10 @@ Dir=K:\source                   ; empty = DefaultDir
    every console program on Windows 10 1809+.
 2. Own VT emulator (`src/term`) instead of libvterm: the library policy allows only Dear ImGui / Inter; the needed
    subset is small and testable.
-3. One elevated broker per GUI instance instead of one helper per admin tab: one UAC prompt per run. The broker
-   is the pipe *client*, so it can't be driven by anyone but its GUI.
+3. One elevated broker per GUI instance instead of one helper per admin tab. The broker is the pipe *client*, so
+   no impostor can connect to it — but a medium GUI holding an elevated capability can be driven by same-user code
+   while it is live (security review 2026-12, BRK-1). Kept by user decision (ConEmu-style mixed window) with the
+   mitigations of §12; the broker now lives only while admin sessions exist (re-prompt accepted).
 4. Own ini (not ImGui's ini handler as in peregrine): there is no docking layout to persist, and pure parse /
    write functions are testable.
 5. No reflow on resize: simplest correct behavior; ConPTY repaints the visible screen.
@@ -371,3 +389,48 @@ Dir=K:\source                   ; empty = DefaultDir
   doubles trailing backslashes so the closing quote isn't escaped.
 - input: in bracketed paste only the ESC of an embedded `ESC[201~` is removed (removing the whole marker could join
   the remaining pieces into a new one). F21–F24 send `CSI 42~`–`45~` (non-standard).
+
+## 12. Security model (review 2026-12)
+
+Five parallel reviews (broker, terminal output, config / launching, GUI, build / release) and their fixes; findings
+IDs (BRK-, TERM-, CFG-, GUI-, BLD-) are referenced in code comments. Threat model: hostile bytes printed by any child
+(`type` / `cat` of a file, curl, ssh, `git log`), other users on the machine, files dropped by a browser, and
+same-user code trying to borrow elevation through the GUI.
+
+- **Binary / loading**: `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)` + `SetDllDirectoryW(L"")` are the
+  first calls of `wWinMain` (before the broker branch); linked with `/DEPENDENTLOADFLAG:0x800`, `/guard:cf`,
+  `/CETCOMPAT`, `/Brepro`; d3d11 / dwmapi / d3dcompiler_47 are delay-loaded (broker mode never loads them); ImGui's
+  gamepad (xinput) support is off. A DLL planted next to the exe is not loaded (verified against v0.1.0, which did).
+- **Process lockdown** (`app/hardening.cpp`, GUI and broker): the process DACL denies the same user
+  `PROCESS_DUP_HANDLE`, `VM_READ` / `VM_WRITE` / `VM_OPERATION`, `CREATE_THREAD`, `WRITE_DAC`, `READ_CONTROL`
+  (an `OWNER RIGHTS` ACE removes the owner's implicit rights; query / synchronize / terminate stay, so taskkill
+  works); a TLS callback + start-up sweep lock every thread the same way (the token default DACL is left alone:
+  children copy it and break). Mitigation policies: image load (no remote / low-label images, prefer System32) and
+  extension-point disable. Side effect: same-user debuggers can't attach; `Stop-Process` needs `-Force`.
+- **Input trust** (`app_last_input_trusted`): `GetCurrentInputMessageSource` per keyboard / mouse message; posted
+  (`PostMessage` / `SendMessage`) or injected (`SendInput`) input is refused for admin tabs (typing, paste, mouse
+  reports, Enter-to-restart) and for every action that starts or acts on an admin tab (+ menu Admin, New tab
+  dialog, duplicate / restart / rename / bookmark of admin tabs, Ctrl+Shift+T with a default admin shell), with a
+  toast. Start-up admin tabs (command line, `[StartupTab] Admin=1`, default admin) wait for Enter before the UAC
+  prompt, so nothing outside the window can make sane-term ask for elevation.
+- **Broker**: see §5 (lifetime tied to admin sessions, strict argv, creation-time check, private pipe DACL, exited
+  sessions freed, env denylist, safe program resolution). **Residual risk (accepted, mixed window)**: while an admin
+  tab is open, same-user code that can get around the lockdown (e.g. hardware-level input automation, a kernel /
+  admin attacker) can still type into it; Windows Terminal's separate elevated window would close this.
+- **Terminal output**: replies are numeric only (no title / OSC / DECRQSS echo); OSC 8 / 52 ignored; OSC 7 / 9;9
+  accepted only as local drive or POSIX paths (OSC 7 host must be empty, `localhost` or this machine) and
+  re-validated by the GUI (`core/pathcheck`); titles are cleaned of C0 / C1 / bidi / format characters
+  (`core/textclean`) and a non-elevated tab can't claim `Administrator:`; output is fed in 1 KiB slices with the lock
+  yielded every 4 ms, and REP / insert mode are linear, so hostile output can't freeze the window.
+- **Paste / copy**: one filter for all pastes keeps only TAB / CR / LF of the control characters (no ESC, ^C, C1);
+  multi-line or > 5 KB pastes ask first (`WarnPaste`, "Don't ask again"); a single copied line loses its trailing
+  newline; > 1 MB is refused; concealed (SGR 8) text copies as spaces; X10 mouse reports stop at column / row 93.
+- **Config / shells**: built-in shells come from system locations only (System32, `FOLDERID_ProgramFiles`, HKLM;
+  per-user Git / pwsh installs flagged), never `%ComSpec%` / environment variables; custom program paths are quoted
+  when unambiguous, else the Profiles page warns; a portable `sane-term.ini` is used only without a Mark of the Web,
+  with a trusted owner and no write access for other users (else `%APPDATA%` + a 10 s notice); an unreadable config
+  is moved to `.bad-<stamp>` instead of being overwritten; saves go through a random `CREATE_NEW` temp file; `%VAR%`
+  expansion never returns truncated text.
+- **Dev flags**: need `SANE_TERM_DEV=1` (§9).
+- **Release**: SHA-256 in the release notes, `THIRD_PARTY_NOTICES.txt` attached; editor swap files are ignored
+  (`.CMakeLists.txt.swp` was untracked; it stays in the v0.1.0 history by user decision). Unsigned exe (SmartScreen).

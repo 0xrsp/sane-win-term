@@ -62,6 +62,13 @@ be triggered by automation) — manual check by the user:
 - Redraw during an interactive window resize (the modal size loop blocks the main loop; render from `WM_SIZE` /
   a timer while `WM_ENTERSIZEMOVE` … `WM_EXITSIZEMOVE`).
 - App icon (generated `.ico` in `gui.rc`).
+- Security follow-ups (DESIGN.md §12):
+  - Optional separate elevated admin window (closes the accepted mixed-window residual risk, BRK-1 / GUI-1).
+  - Check by hand that real typing (incl. IME-committed text) into admin tabs counts as trusted input.
+  - `GetClipboardData` can block the UI thread when the clipboard owner hangs (GUI-8).
+  - Glyph atlas growth from many distinct characters isn't capped, only rate-limited (TERM-6).
+  - Scroll / clear still cost rows × cols per operation; a row-index table would make region scrolls O(rows).
+  - Authenticode signing / CI-built releases with provenance; SECURITY.md + private vulnerability reporting.
 - Maximized window vs an auto-hide taskbar (leave a 2 px edge so it can slide in, as Windows Terminal does).
 - WSL is listed whenever `wsl.exe` exists, even with no distro installed (check `wsl -l -q`, off the UI thread).
 - Selection isn't cleared when new output overwrites it; middle-click paste outside mouse mode.
