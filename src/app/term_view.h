@@ -43,12 +43,15 @@ void term_view_draw(Tab* tab, bool focused);
 
 // Keyboard, routed by main_gui after the app hotkeys. term_view_key: WM_KEYDOWN / WM_SYSKEYDOWN, true when the key
 // was sent (the caller then drops the WM_CHAR TranslateMessage would make). term_view_char: WM_CHAR / WM_SYSCHAR.
+// Keys, chars, pastes and mouse reports for an admin tab are dropped unless app_last_input_trusted().
 bool term_view_key(Tab* tab, u32 vk, u8 mods);
 void term_view_char(Tab* tab, u32 cp, u8 mods);
 
 bool term_view_has_selection(const Tab* tab);
 void term_view_copy(Tab* tab);          // selection → clipboard (CF_UNICODETEXT), then clears the selection
-void term_view_paste(Tab* tab);         // clipboard → pty (input_paste)
+// Clipboard → pty (input_paste). Over 1 MB: refused with a notice. One line + a line break: the break is dropped.
+// More than one line or over 5 KB with g_config.warn_paste: a confirmation (drawn by term_view_draw) shows it first.
+void term_view_paste(Tab* tab);
 void term_view_select_all(Tab* tab);
 void term_view_scroll(Tab* tab, i32 lines);     // > 0 = back in history
 void term_view_scroll_page(Tab* tab, i32 pages);

@@ -309,6 +309,9 @@ static void draw_general() {
     row_indent(label_w);
     if (ui_checkbox("Copy on select", &g_config.copy_on_select)) changed();
     ImGui::SetItemTooltip("Copy the selection to the clipboard as soon as the mouse button is released.");
+    row_indent(label_w);
+    if (ui_checkbox("Warn before pasting multiple lines or large text", &g_config.warn_paste)) changed();
+    ImGui::SetItemTooltip("Show the text and ask first when a paste has more than one line or is over 5 KB.");
 }
 
 // ---- Startup ---------------------------------------------------------------------------------------------------
