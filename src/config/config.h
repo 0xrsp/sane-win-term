@@ -70,12 +70,25 @@ void config_parse(Config* c, const char* text, u64 len);
 // Config → ini text (appended to *out, NUL-terminated). Returns false when out of memory.
 bool config_write(const Config* c, Vec<char>* out);
 
-// The file: sane-term.ini next to the exe when that file exists (portable), else %APPDATA%\sane-term\sane-term.ini.
+// The file: sane-term.ini next to the exe when that file exists there and passes config_portable_ini_ok (portable),
+// else %APPDATA%\sane-term\sane-term.ini. An ignored portable ini leaves a config_portable_note.
 void config_default_path(wchar_t* out, u32 cap);
-// Defaults + the file's contents. Returns false when the file is missing / unreadable (c then holds defaults).
+// Whether a portable ini can be trusted: no Mark of the Web (no Zone.Identifier stream, or ZoneId <= 1), owned (it
+// and its folder) by the current user / Administrators / SYSTEM / TrustedInstaller, and neither the file nor the
+// folder writable by Everyone / Authenticated Users / Users / INTERACTIVE / Guests / Anonymous. On false `why`
+// (UTF-8) says which check failed.
+bool config_portable_ini_ok(const wchar_t* path, char* why, u32 cap);
+// Defaults + the file's contents. Returns false when the file is missing / unreadable (c then holds defaults). A file
+// that exists but can't be read or isn't an ini (too big, read error, binary / UTF-16) is moved aside to
+// "<path>.bad-<yyyymmdd-hhmmss>" so saving the defaults never overwrites it; when even that fails, config_save
+// refuses that path for the rest of the run. Either way a config_portable_note explains it.
 bool config_load(Config* c, const wchar_t* path);
-// Writes the file atomically (temp + MoveFileExW), creating the folder. Returns false on failure.
+// Writes the file atomically (a new uniquely named temp file next to it, then MoveFileExW), creating the folder.
+// Returns false on failure.
 bool config_save(const Config* c, const wchar_t* path);
+// What the user should be told about where the settings come from (a portable ini that was ignored, a config that
+// was moved aside), UTF-8, one sentence per line; null when there's nothing to say.
+const char* config_portable_note();
 
 // Helpers for the UI.
 bool config_add_bookmark(Config* c, const char* name, const char* path);    // false when full / duplicate path
@@ -86,5 +99,6 @@ void config_remove_startup_tab(Config* c, u32 index);
 void config_move_startup_tab(Config* c, u32 index, i32 delta);              // reorder by ±n, clamped
 // The bookmark's display name: its name, else the last path component.
 const char* bookmark_label(const Bookmark* b, char* buf, u32 cap);
-// default_dir with %VARS% expanded, or %USERPROFILE% when empty. UTF-8.
-void config_resolve_dir(const char* dir, char* out, u32 cap);
+// default_dir with %VARS% expanded, or %USERPROFILE% when empty. UTF-8. Returns false with out = "" when the
+// expansion doesn't fit (never the unexpanded or a truncated path).
+bool config_resolve_dir(const char* dir, char* out, u32 cap);

@@ -114,7 +114,7 @@ const char* bookmark_label(const Bookmark* b, char* buf, u32 cap) {
     return buf;
 }
 
-void config_resolve_dir(const char* dir, char* out, u32 cap) {
+bool config_resolve_dir(const char* dir, char* out, u32 cap) {
     const char* src = dir && dir[0] ? dir : "%USERPROFILE%";
-    if (!str_expand_env(out, cap, src)) str_copy(out, cap, src);
+    return str_expand_env(out, cap, src);   // never the unexpanded or a truncated text
 }

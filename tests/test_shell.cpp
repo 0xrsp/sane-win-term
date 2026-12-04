@@ -2,6 +2,7 @@
 #include "core/str.h"
 #include "shell/profiles.h"
 #include "test.h"
+#include <windows.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -54,8 +55,12 @@ TEST(test_shell_builtins, "shell: built-in profiles on this machine") {
     if (has_pwsh) CHECK(path_is_file(pwsh) && ends_with_ci(pwsh, "pwsh.exe"));
 
     char wsl[CFG_PATH_MAX];
-    str_expand_env(wsl, sizeof(wsl), "%SystemRoot%\\System32\\wsl.exe");
-    CHECK(path_is_file(wsl) == (profiles_find(&s_list, "wsl") != nullptr));
+    const bool has_wsl = shell_system_exe("wsl.exe", wsl, sizeof(wsl));
+    CHECK(has_wsl == (profiles_find(&s_list, "wsl") != nullptr));
+    if (has_wsl) CHECK(!strcmp(profiles_find(&s_list, "wsl")->cmdline, wsl));
+    for (u32 i = 0; i < s_list.count; ++i)
+        if (s_list.items[i].kind == PROF_CMD || s_list.items[i].kind == PROF_POWERSHELL || s_list.items[i].kind == PROF_WSL)
+            CHECK(!s_list.items[i].per_user);
 
     // DESIGN.md §6 order, only the present ones.
     const char* order[] = { "cmd", "powershell", "pwsh", "git-bash", "wsl" };
@@ -67,6 +72,208 @@ TEST(test_shell_builtins, "shell: built-in profiles on this machine") {
         last = at;
     }
     CHECK((u32)(last + 1) == s_list.count);
+}
+
+static bool touch(const wchar_t* path) {
+    HANDLE f = CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    CloseHandle(f);
+    return true;
+}
+
+// Saves an environment variable and restores it at scope end.
+struct EnvGuard {
+    const wchar_t* name;
+    wchar_t old[4096];
+    bool had;
+    EnvGuard(const wchar_t* n, const wchar_t* value) : name(n) {
+        const DWORD k = GetEnvironmentVariableW(n, old, ARRAY_COUNT(old));
+        had = k > 0 && k < ARRAY_COUNT(old);
+        SetEnvironmentVariableW(n, value);
+    }
+    ~EnvGuard() { SetEnvironmentVariableW(name, had ? old : nullptr); }
+};
+
+TEST(test_shell_trusted_sources, "shell: built-ins ignore %ComSpec% / %ProgramFiles% / relative PATH entries") {
+    // A fake shell tree in the temp folder, offered through the environment variables a per-user setting can
+    // override (HKCU\Environment).
+    wchar_t root[MAX_PATH], p[MAX_PATH];
+    test_temp_path(L"fakepf", root, MAX_PATH);
+    CreateDirectoryW(root, nullptr);
+    swprintf(p, MAX_PATH, L"%s\\cmd.exe", root);
+    CHECK(touch(p));
+    swprintf(p, MAX_PATH, L"%s\\PowerShell", root);
+    CreateDirectoryW(p, nullptr);
+    swprintf(p, MAX_PATH, L"%s\\PowerShell\\99", root);
+    CreateDirectoryW(p, nullptr);
+    swprintf(p, MAX_PATH, L"%s\\PowerShell\\99\\pwsh.exe", root);
+    CHECK(touch(p));
+    char root8[MAX_PATH * 3];
+    utf8_from_wide(root8, sizeof(root8), root);
+    {
+        wchar_t comspec[MAX_PATH];
+        swprintf(comspec, MAX_PATH, L"%s\\cmd.exe", root);
+        EnvGuard g1(L"ComSpec", comspec), g2(L"ProgramFiles", root), g3(L"ProgramW6432", root);
+        profiles_build(&s_list, nullptr);
+    }
+    char sys_cmd[CFG_PATH_MAX];
+    CHECK(shell_system_exe("cmd.exe", sys_cmd, sizeof(sys_cmd)));
+    const Profile* cmd = profiles_find(&s_list, "cmd");
+    CHECK(cmd && !strcmp(cmd->cmdline, sys_cmd) && !cmd->per_user);
+    for (u32 i = 0; i < s_list.count; ++i) CHECKF(!strstr(s_list.items[i].cmdline, root8), "%s", s_list.items[i].cmdline);
+
+    // PATH lookup: a relative entry (".", resolved against the current directory) is skipped, a quoted absolute
+    // one is used; a tool outside Program Files / Windows is per-user.
+    wchar_t cwd_dir[MAX_PATH], abs_dir[MAX_PATH], old_cwd[MAX_PATH];
+    test_temp_path(L"path-cwd", cwd_dir, MAX_PATH);
+    test_temp_path(L"path abs", abs_dir, MAX_PATH);
+    CreateDirectoryW(cwd_dir, nullptr);
+    CreateDirectoryW(abs_dir, nullptr);
+    swprintf(p, MAX_PATH, L"%s\\sane-test-tool.exe", cwd_dir);
+    CHECK(touch(p));
+    GetCurrentDirectoryW(MAX_PATH, old_cwd);
+    SetCurrentDirectoryW(cwd_dir);
+    char found[CFG_PATH_MAX];
+    bool per_user = false;
+    {
+        wchar_t path_var[MAX_PATH * 2];
+        swprintf(path_var, ARRAY_COUNT(path_var), L".;sub;;\"%s\"", abs_dir);
+        EnvGuard g(L"PATH", path_var);
+        CHECK(!shell_find_on_path("sane-test-tool.exe", found, sizeof(found)));    // only in the cwd: not found
+        swprintf(p, MAX_PATH, L"%s\\sane-test-tool.exe", abs_dir);
+        CHECK(touch(p));
+        CHECK(shell_find_on_path("sane-test-tool.exe", found, sizeof(found), &per_user));
+        char want[CFG_PATH_MAX];
+        utf8_from_wide(want, sizeof(want), p);
+        CHECKF(!strcmp(found, want) && per_user, "found '%s'", found);
+        DeleteFileW(p);
+    }
+    {
+        char sys_dir[CFG_PATH_MAX];
+        CHECK(shell_system_exe("cmd.exe", sys_dir, sizeof(sys_dir)));
+        *strrchr(sys_dir, '\\') = 0;
+        wchar_t w[MAX_PATH];
+        wide_from_utf8(w, MAX_PATH, sys_dir);
+        EnvGuard g(L"PATH", w);
+        CHECK(shell_find_on_path("cmd.exe", found, sizeof(found), &per_user) && !per_user);
+    }
+    SetCurrentDirectoryW(old_cwd);
+    swprintf(p, MAX_PATH, L"%s\\sane-test-tool.exe", cwd_dir);
+    DeleteFileW(p);
+    RemoveDirectoryW(cwd_dir);
+    RemoveDirectoryW(abs_dir);
+    swprintf(p, MAX_PATH, L"%s\\PowerShell\\99\\pwsh.exe", root);
+    DeleteFileW(p);
+    swprintf(p, MAX_PATH, L"%s\\PowerShell\\99", root);
+    RemoveDirectoryW(p);
+    swprintf(p, MAX_PATH, L"%s\\PowerShell", root);
+    RemoveDirectoryW(p);
+    swprintf(p, MAX_PATH, L"%s\\cmd.exe", root);
+    DeleteFileW(p);
+    RemoveDirectoryW(root);
+}
+
+static void expect_quote(const char* in, const char* want, u8 want_issue, u32 line) {
+    char out[CFG_CMD_MAX];
+    const u8 issue = shell_quote_program(in, out, sizeof(out));
+    CHECKF(issue == want_issue && !strcmp(out, want), "line %u: '%s' -> '%s' (issue %u)", line, in, out, issue);
+}
+
+TEST(test_shell_quote_program, "shell: unquoted program paths with spaces get quoted") {
+    // <tmp>\q dir\My Tools\nu.exe, and a planted <tmp>\q dir\My.exe that CreateProcess would run first.
+    wchar_t base[MAX_PATH], p[MAX_PATH];
+    test_temp_path(L"q dir", base, MAX_PATH);
+    CreateDirectoryW(base, nullptr);
+    swprintf(p, MAX_PATH, L"%s\\My Tools", base);
+    CreateDirectoryW(p, nullptr);
+    swprintf(p, MAX_PATH, L"%s\\My Tools\\nu.exe", base);
+    CHECK(touch(p));
+    swprintf(p, MAX_PATH, L"%s\\My.exe", base);
+    CHECK(touch(p));
+    char b[MAX_PATH * 3], in[CFG_CMD_MAX], want[CFG_CMD_MAX];
+    utf8_from_wide(b, sizeof(b), base);
+
+    snprintf(in, sizeof(in), "%s\\My Tools\\nu.exe -l", b);
+    snprintf(want, sizeof(want), "\"%s\\My Tools\\nu.exe\" -l", b);
+    expect_quote(in, want, PROF_ISSUE_NONE, __LINE__);
+    snprintf(in, sizeof(in), "%s\\My Tools\\nu -l x", b);               // ".exe" added, as CreateProcess does
+    snprintf(want, sizeof(want), "\"%s\\My Tools\\nu\" -l x", b);
+    expect_quote(in, want, PROF_ISSUE_NONE, __LINE__);
+    snprintf(in, sizeof(in), "  %s\\My Tools\\nu.exe", b);              // leading blanks kept
+    snprintf(want, sizeof(want), "  \"%s\\My Tools\\nu.exe\"", b);
+    expect_quote(in, want, PROF_ISSUE_NONE, __LINE__);
+    snprintf(in, sizeof(in), "%s\\Not Here\\x.exe -l", b);              // not installed (yet): by extension
+    snprintf(want, sizeof(want), "\"%s\\Not Here\\x.exe\" -l", b);
+    expect_quote(in, want, PROF_ISSUE_NONE, __LINE__);
+    snprintf(in, sizeof(in), "%s\\Not Here\\x -l", b);                  // can't tell where the program ends
+    expect_quote(in, in, PROF_ISSUE_UNQUOTED, __LINE__);
+    snprintf(in, sizeof(in), "\"%s\\My Tools\\nu.exe\" -l", b);         // already quoted
+    expect_quote(in, in, PROF_ISSUE_NONE, __LINE__);
+
+    expect_quote("py.exe -q", "py.exe -q", PROF_ISSUE_NONE, __LINE__);
+    expect_quote("cmd.exe /k echo hi.bat", "cmd.exe /k echo hi.bat", PROF_ISSUE_NONE, __LINE__);
+    expect_quote("My App.cmd --x", "\"My App.cmd\" --x", PROF_ISSUE_NONE, __LINE__);
+    expect_quote("C:\\bin\\tool -x", "C:\\bin\\tool -x", PROF_ISSUE_NONE, __LINE__);
+    expect_quote("C:\\bin\\tool /x", "C:\\bin\\tool /x", PROF_ISSUE_NONE, __LINE__);
+    expect_quote("nu", "nu", PROF_ISSUE_NONE, __LINE__);
+    expect_quote("", "", PROF_ISSUE_NONE, __LINE__);
+    expect_quote("\\\\server\\share\\My Tools\\x -l", "\\\\server\\share\\My Tools\\x -l", PROF_ISSUE_UNQUOTED, __LINE__);
+    char sys_cmd[CFG_PATH_MAX];
+    CHECK(shell_system_exe("cmd.exe", sys_cmd, sizeof(sys_cmd)));
+    snprintf(in, sizeof(in), "%s /k dir", sys_cmd);
+    expect_quote(in, in, PROF_ISSUE_NONE, __LINE__);
+
+    // The quoted line must fit; else unchanged + warning.
+    snprintf(in, sizeof(in), "%s\\My Tools\\nu.exe", b);
+    char out[CFG_CMD_MAX];
+    const u32 n = (u32)strlen(in);
+    CHECK(shell_quote_program(in, out, n + 2) == PROF_ISSUE_UNQUOTED && !strcmp(out, in));
+    CHECK(shell_quote_program(in, out, n + 3) == PROF_ISSUE_NONE && out[0] == '"');
+
+    // Through profiles_build: custom profiles are launched quoted.
+    Config cfg;
+    config_defaults(&cfg);
+    cfg.custom_count = 1;
+    str_copy(cfg.customs[0].name, CFG_NAME_MAX, "Nu");
+    snprintf(cfg.customs[0].cmdline, CFG_CMD_MAX, "%s\\My Tools\\nu.exe -l", b);
+    profiles_build(&s_list, &cfg);
+    const Profile* nu = profiles_find(&s_list, "custom:Nu");
+    snprintf(want, sizeof(want), "\"%s\\My Tools\\nu.exe\" -l", b);
+    CHECK(nu && nu->issue == PROF_ISSUE_NONE && !strcmp(nu->cmdline, want) && !profile_issue_text(nu));
+    snprintf(cfg.customs[0].cmdline, CFG_CMD_MAX, "%s\\Not Here\\x -l", b);
+    profiles_build(&s_list, &cfg);
+    nu = profiles_find(&s_list, "custom:Nu");
+    CHECK(nu && nu->issue == PROF_ISSUE_UNQUOTED && profile_issue_text(nu) && strstr(profile_issue_text(nu), "Quote"));
+
+    swprintf(p, MAX_PATH, L"%s\\My Tools\\nu.exe", base);
+    DeleteFileW(p);
+    swprintf(p, MAX_PATH, L"%s\\My.exe", base);
+    DeleteFileW(p);
+    swprintf(p, MAX_PATH, L"%s\\My Tools", base);
+    RemoveDirectoryW(p);
+    RemoveDirectoryW(base);
+}
+
+TEST(test_shell_custom_too_long, "shell: a custom profile too long after %VARS% expansion can't start") {
+    static wchar_t big[1500];
+    for (u32 i = 0; i < 1499; ++i) big[i] = L'x';
+    big[1499] = 0;
+    EnvGuard g(L"SANE_TERM_TEST_BIG", big);
+    Config cfg;
+    config_defaults(&cfg);
+    cfg.custom_count = 2;
+    str_copy(cfg.customs[0].name, CFG_NAME_MAX, "Long");
+    str_copy(cfg.customs[0].cmdline, CFG_CMD_MAX, "C:\\tools\\%SANE_TERM_TEST_BIG%.exe");
+    str_copy(cfg.customs[1].name, CFG_NAME_MAX, "LongEnv");
+    str_copy(cfg.customs[1].cmdline, CFG_CMD_MAX, "cmd.exe");
+    str_copy(cfg.customs[1].env, CFG_ENV_MAX, "X=%SANE_TERM_TEST_BIG%");
+    profiles_build(&s_list, &cfg);
+    char out[CFG_CMD_MAX + 64];
+    for (u32 k = 0; k < 2; ++k) {
+        const Profile* p = profiles_find(&s_list, k ? "custom:LongEnv" : "custom:Long");
+        CHECK(p && p->issue == PROF_ISSUE_TOO_LONG && !p->cmdline[0] && !p->env[0]);
+        if (p) CHECK(!profile_command(p, "", out, sizeof(out)) && profile_issue_text(p));
+    }
 }
 
 TEST(test_shell_customs, "shell: custom profiles") {
