@@ -145,6 +145,7 @@ static void tab_start(Tab* t) {
     t->shown_state = TAB_STARTING;
     t->exit_code = 0;
     t->error[0] = 0;
+    t->elevation_pending = false;
     AcquireSRWLockExclusive(&t->meta_lock);     // no reader runs now (first start, or after tab_stop)
     t->shell_title[0] = 0;
     t->shell_cwd[0] = 0;
@@ -175,6 +176,13 @@ static void tab_start(Tab* t) {
     spec.cols = t->term.cols;
     spec.rows = t->term.rows;
     spec.elevated = t->admin;
+    // Never start a UAC prompt nobody clicked for (security review BRK-2): admin tabs from the command line or the
+    // start-up list wait for Enter, which restarts them only on real keyboard input (route_key_message).
+    if (spec.elevated && g_defer_elevation && !pty_process_elevated()) {
+        t->elevation_pending = true;
+        fail(t, "administrator tab not started yet");
+        return;
+    }
     char err[256] = {};
     Pty* pty = pty_spawn(&spec, on_output, on_exit, t, err, sizeof(err));
     if (!pty) {
@@ -372,6 +380,10 @@ static void show_exit(Tab* t) {
 }
 
 static void show_failure(Tab* t) {
+    if (t->elevation_pending) {
+        term_note(t, "\x1b[0m\x1b[2m[Administrator tab \xE2\x80\x94 press Enter to start it (UAC prompt), Esc to close]\x1b[0m");
+        return;
+    }
     char err[sizeof(t->error)];
     str_copy(err, sizeof(err), t->error);
     for (char* c = err; *c; ++c)

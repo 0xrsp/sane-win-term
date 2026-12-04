@@ -69,9 +69,9 @@ struct StripMetrics {
 static TabBarState s_bar;
 static TabSlot s_slots[TAB_MAX];
 
-void tabbar_notify(const char* text) {
+void tabbar_notify(const char* text, f64 seconds) {
     str_copy(s_bar.toast, sizeof(s_bar.toast), text);
-    s_bar.toast_until = timer_now() + 2.5;
+    s_bar.toast_until = timer_now() + seconds;
     app_wake();
 }
 

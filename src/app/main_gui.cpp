@@ -989,6 +989,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         if (s_ini_path[0]) config_load(&g_config, s_ini_path);
         else config_defaults(&g_config);
     }
+    // An ignored portable ini (untrusted location / downloaded) or a config moved aside as unreadable (CFG-7, CFG-8).
+    if (const char* note = config_portable_note()) tabbar_notify(note, 10.0);
     if (s_dev.theme[0]) str_copy(g_config.theme, sizeof(g_config.theme), s_dev.theme);
     profiles_build(&g_profiles, &g_config);
     theme_set(g_config.theme);

@@ -31,6 +31,7 @@ struct Tab {
     std::atomic<u32> state;             // TabState
     u32 exit_code;
     char error[256];                    // UTF-8, TAB_FAILED
+    bool elevation_pending;             // admin tab opened at start-up: waits for Enter (UAC) instead of elevating
 
     TermView view;                      // UI thread only (term_view.h)
 
@@ -97,4 +98,4 @@ void tabbar_draw_overlays();        // transient notices (e.g. "Bookmarked …")
 void tabbar_open_newtab_menu();     // opens the "+" dropdown (dev flag --open menu)
 void tabbar_open_context_menu();    // opens the active tab's context menu (dev flag --open tabmenu)
 void tabbar_open_rename();          // opens the active tab's rename popup (dev flag --open rename)
-void tabbar_notify(const char* text);
+void tabbar_notify(const char* text, f64 seconds = 2.5);
