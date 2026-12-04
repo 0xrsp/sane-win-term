@@ -58,7 +58,7 @@ endforeach()
 
 # .rc files aren't dependency-scanned: rebuild when the embedded files change.
 set_source_files_properties(src/app/gui.rc PROPERTIES OBJECT_DEPENDS
-    "${CMAKE_SOURCE_DIR}/src/app/app.manifest;${CMAKE_SOURCE_DIR}/third_party/inter/Inter-Regular.ttf")
+    "${CMAKE_SOURCE_DIR}/src/app/app.manifest;${CMAKE_SOURCE_DIR}/src/app/sane-term.ico;${CMAKE_SOURCE_DIR}/third_party/inter/Inter-Regular.ttf")
 
 # GUI: every src/app/*.cpp.
 file(GLOB ST_GUI_SRC CONFIGURE_DEPENDS src/app/*.cpp)
