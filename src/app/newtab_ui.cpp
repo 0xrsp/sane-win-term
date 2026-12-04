@@ -5,6 +5,7 @@
 #include "app/settings_ui.h"
 #include "app/tabs.h"
 #include "app/theme.h"
+#include "app/ui_draw.h"
 #include "core/str.h"
 #include "pty/pty.h"
 #include "imgui.h"
@@ -68,54 +69,42 @@ static void directory_combo() {
     } else {
         snprintf(preview, sizeof(preview), "Default (%s)", short_path(def, tmp, sizeof(tmp)));
     }
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Open in");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(-FLT_MIN);
-    if (!ImGui::BeginCombo("##dir", preview, ImGuiComboFlags_HeightLarge)) return;
-    if (ImGui::Selectable("Default directory", s_menu.dir == DIR_DEFAULT)) s_menu.dir = DIR_DEFAULT;
-    ImGui::SameLine();
-    ImGui::TextDisabled("%s", short_path(def, tmp, sizeof(tmp)));
-    if (g_config.bookmark_count) ImGui::Separator();
+    if (!ui_combo("##dir", preview, ImGuiComboFlags_HeightLarge)) return;
+    if (ui_item("Default directory", s_menu.dir == DIR_DEFAULT, short_path(def, tmp, sizeof(tmp)))) s_menu.dir = DIR_DEFAULT;
+    if (g_config.bookmark_count) ui_separator();
     for (u32 i = 0; i < g_config.bookmark_count; ++i) {
         const Bookmark* b = &g_config.bookmarks[i];
         char label[CFG_NAME_MAX + 16], name[CFG_NAME_MAX];
         snprintf(label, sizeof(label), "%s##bm%u", bookmark_label(b, name, sizeof(name)), i);
         ImGui::BeginDisabled(!s_menu.bookmark_ok[i]);
-        if (ImGui::Selectable(label, s_menu.dir == (i32)i)) s_menu.dir = (i32)i;
+        if (ui_item(label, s_menu.dir == (i32)i, short_path(b->path, tmp, sizeof(tmp)))) s_menu.dir = (i32)i;
         ImGui::EndDisabled();
         if (!s_menu.bookmark_ok[i]) theme_help("This folder doesn't exist (or isn't reachable).");
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s", short_path(b->path, tmp, sizeof(tmp)));
     }
-    ImGui::Separator();
-    if (s_menu.dir == DIR_BROWSED) ImGui::Selectable(short_path(s_menu.browsed, tmp, sizeof(tmp)), true);
-    if (ImGui::Selectable("Browse\xE2\x80\xA6")) app_pick_folder("Open the new tab in", def, browse_done, nullptr);
+    ui_separator();
+    if (s_menu.dir == DIR_BROWSED) ui_item(short_path(s_menu.browsed, tmp, sizeof(tmp)), true);
+    if (ui_item("Browse\xE2\x80\xA6")) app_pick_folder("Open the new tab in", def, browse_done, nullptr);
     ImGui::EndCombo();
 }
 
-// One shell row: the name (click = open) and, unless the app is already elevated, an "Admin" button at the right.
+// One shell row: the name (click = open) and, unless the app is already elevated, an "Admin" pill at the right.
 static void shell_row(const Profile* p, bool show_admin) {
-    const ImGuiStyle& st = ImGui::GetStyle();
-    const f32 x0 = ImGui::GetCursorPosX(), avail = ImGui::GetContentRegionAvail().x;
-    const f32 admin_w = ImGui::CalcTextSize("Admin").x + st.FramePadding.x * 2.0f;
     char label[CFG_NAME_MAX + 16];
     snprintf(label, sizeof(label), "%s##shell", p->name);
-    ImGui::PushStyleVar(ImGuiStyleVar_SelectableTextAlign, ImVec2(0.0f, 0.5f));     // level with the Admin button
-    if (ImGui::Selectable(label, false, ImGuiSelectableFlags_AllowOverlap, ImVec2(0.0f, ImGui::GetFrameHeight())))
-        tabs_open(p, false, menu_dir());
-    ImGui::PopStyleVar();
+    if (show_admin) ImGui::SetNextItemAllowOverlap();
+    if (ui_item(label)) tabs_open(p, false, menu_dir());
     if (!show_admin) return;
-    ImGui::SameLine(x0 + avail - admin_w);
-    ImGui::PushStyleColor(ImGuiCol_Text, g_pal.error);
-    if (ImGui::Button("Admin")) {
+    const ImVec2 r0 = ImGui::GetItemRectMin(), r1 = ImGui::GetItemRectMax();
+    const ImVec2 ps = ui_pill_size("Admin", roundf(ImGui::GetFontSize() * 0.86f));
+    ImGui::SetCursorScreenPos(ImVec2(r1.x - ui_px(8.0f) - ps.x, roundf((r0.y + r1.y - ps.y) * 0.5f)));
+    if (ui_pill_button("Admin", g_pal.error)) {
         tabs_open(p, true, menu_dir());
         ImGui::CloseCurrentPopup();
     }
-    ImGui::PopStyleColor();
     char tip[CFG_NAME_MAX + 48];
     snprintf(tip, sizeof(tip), "Open %s as administrator (UAC prompt)", p->name);
     theme_help(tip);
+    ImGui::SetCursorScreenPos(ImVec2(r0.x, r1.y));      // back under the row (the pill sat inside it)
 }
 
 void newtab_menu_items() {
@@ -127,26 +116,40 @@ void newtab_menu_items() {
             s_menu.bookmark_ok[i] = dir_exists(path);
         }
     }
+    // Header: the directory picker, its text in line with the rows' labels, its edges with their highlights.
+    const f32 inset = ui_px(10.0f);
+    ImGui::PushStyleVarY(ImGuiStyleVar_ItemSpacing, ui_px(5.0f));
+    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + ui_px(3.0f));
+    ImGui::Indent(inset);
     const bool elevated = pty_process_elevated();
     if (elevated) {
         ImGui::PushStyleColor(ImGuiCol_Text, g_pal.error);
-        ImGui::TextUnformatted("Running as administrator: every tab is elevated");
+        ImGui::TextWrapped("Running as administrator: every tab is elevated");
         ImGui::PopStyleColor();
-        ImGui::Separator();
     }
+    ui_section("Open in");
+    ImGui::Unindent(inset);
+    ImGui::PushStyleVarX(ImGuiStyleVar_FramePadding, inset);
+    ImGui::PushItemWidth(-FLT_MIN);
     directory_combo();
-    ImGui::Separator();
-    if (g_profiles.count == 0) ImGui::TextDisabled("No shells found");
+    ImGui::PopItemWidth();
+    ImGui::PopStyleVar(2);
+    ui_separator();
+    if (g_profiles.count == 0) {
+        ImGui::BeginDisabled();
+        ui_item("No shells found");
+        ImGui::EndDisabled();
+    }
     for (u32 i = 0; i < g_profiles.count; ++i) {
         ImGui::PushID((int)i);
         shell_row(&g_profiles.items[i], !elevated);
         ImGui::PopID();
     }
-    ImGui::Separator();
+    ui_separator();
     char keys[32];
-    if (ImGui::MenuItem("New tab\xE2\x80\xA6", hotkey_name(ACMD_NEW_TAB_DIALOG, keys, sizeof(keys)))) newtab_dialog_open();
-    if (ImGui::MenuItem("Settings\xE2\x80\xA6", hotkey_name(ACMD_SETTINGS, keys, sizeof(keys)))) settings_ui_open(SETTINGS_GENERAL);
-    if (ImGui::MenuItem("Manage bookmarks\xE2\x80\xA6")) settings_ui_open(SETTINGS_BOOKMARKS);
+    if (ui_item("New tab\xE2\x80\xA6", false, hotkey_name(ACMD_NEW_TAB_DIALOG, keys, sizeof(keys)))) newtab_dialog_open();
+    if (ui_item("Settings\xE2\x80\xA6", false, hotkey_name(ACMD_SETTINGS, keys, sizeof(keys)))) settings_ui_open(SETTINGS_GENERAL);
+    if (ui_item("Manage bookmarks\xE2\x80\xA6")) settings_ui_open(SETTINGS_BOOKMARKS);
 }
 
 // ---- dialog --------------------------------------------------------------------------------------------
@@ -184,19 +187,27 @@ void newtab_dialog_draw() {
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.3f), ImGuiCond_Appearing,
                             ImVec2(0.5f, 0.0f));
-    if (!ImGui::BeginPopupModal(DIALOG_ID, nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) return;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(ui_px(20.0f), ui_px(16.0f)));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, ui_px(10.0f));
+    const bool shown = ImGui::BeginPopupModal(DIALOG_ID, nullptr,
+                                              ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoTitleBar);
+    ImGui::PopStyleVar(2);
+    if (!shown) return;
+    ui_window_shadow();
     const f32 fs = ImGui::GetFontSize();
-    const f32 field_w = fs * 26.0f;
+    const f32 field_w = floorf(fs * 28.0f);
     if (s_dlg.profile >= g_profiles.count) s_dlg.profile = 0;
     const bool elevated = pty_process_elevated();
     bool open = false;
+    bool cancel = ui_dialog_header("New tab");
 
-    ImGui::TextUnformatted("Shell");
+    ImGui::PushStyleVarY(ImGuiStyleVar_ItemSpacing, ui_px(6.0f));
+    ui_section("Shell");
     ImGui::SetNextItemWidth(field_w);
-    if (ImGui::BeginCombo("##shell", g_profiles.count ? g_profiles.items[s_dlg.profile].name : "(none)")) {
+    if (ui_combo("##shell", g_profiles.count ? g_profiles.items[s_dlg.profile].name : "(none)")) {
         for (u32 i = 0; i < g_profiles.count; ++i) {
             ImGui::PushID((int)i);
-            if (ImGui::Selectable(g_profiles.items[i].name, i == s_dlg.profile)) s_dlg.profile = i;
+            if (ui_item(g_profiles.items[i].name, i == s_dlg.profile)) s_dlg.profile = i;
             if (i == s_dlg.profile) ImGui::SetItemDefaultFocus();
             ImGui::PopID();
         }
@@ -205,37 +216,34 @@ void newtab_dialog_draw() {
     if (elevated) {
         bool on = true;
         ImGui::BeginDisabled();
-        ImGui::Checkbox("Run as administrator", &on);
+        ui_checkbox("Run as administrator", &on);
         ImGui::EndDisabled();
         theme_help("sane-term itself runs as administrator: every tab is elevated.");
     } else {
-        ImGui::Checkbox("Run as administrator", &s_dlg.admin);
+        ui_checkbox("Run as administrator", &s_dlg.admin);
         theme_help("Admin tabs run through one elevated helper (one UAC prompt per run).");
     }
 
-    ImGui::Spacing();
-    ImGui::TextUnformatted("Directory");
+    ui_section("Directory");
     const f32 browse_w = ImGui::CalcTextSize("Browse\xE2\x80\xA6").x + ImGui::GetStyle().FramePadding.x * 2.0f;
     const f32 combo_w = ImGui::GetFrameHeight();
-    const f32 sp = ImGui::GetStyle().ItemInnerSpacing.x;
+    const f32 sp = ui_px(6.0f);
     ImGui::SetNextItemWidth(field_w - combo_w - browse_w - sp * 2.0f);
     if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-    if (ImGui::InputText("##dir", s_dlg.dir, sizeof(s_dlg.dir), ImGuiInputTextFlags_EnterReturnsTrue)) open = true;
+    if (ui_input("##dir", nullptr, s_dlg.dir, sizeof(s_dlg.dir), ImGuiInputTextFlags_EnterReturnsTrue)) open = true;
     ImGui::SameLine(0.0f, sp);
-    if (ImGui::BeginCombo("##dirs", nullptr, ImGuiComboFlags_NoPreview | ImGuiComboFlags_PopupAlignLeft | ImGuiComboFlags_HeightLarge)) {
+    if (ui_combo("##dirs", nullptr, ImGuiComboFlags_NoPreview | ImGuiComboFlags_PopupAlignLeft | ImGuiComboFlags_HeightLarge)) {
         char tmp[CFG_PATH_MAX];
         char def[CFG_PATH_MAX];
         config_resolve_dir(g_config.default_dir, def, sizeof(def));
-        if (ImGui::Selectable("Default directory")) str_copy(s_dlg.dir, sizeof(s_dlg.dir), def);
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s", short_path(def, tmp, sizeof(tmp)));
+        if (ui_item("Default directory", false, short_path(def, tmp, sizeof(tmp)))) str_copy(s_dlg.dir, sizeof(s_dlg.dir), def);
+        if (g_config.bookmark_count) ui_separator();
         for (u32 i = 0; i < g_config.bookmark_count; ++i) {
             const Bookmark* b = &g_config.bookmarks[i];
             char name[CFG_NAME_MAX];
             ImGui::PushID((int)i);
-            if (ImGui::Selectable(bookmark_label(b, name, sizeof(name)))) str_copy(s_dlg.dir, sizeof(s_dlg.dir), b->path);
-            ImGui::SameLine();
-            ImGui::TextDisabled("%s", short_path(b->path, tmp, sizeof(tmp)));
+            if (ui_item(bookmark_label(b, name, sizeof(name)), false, short_path(b->path, tmp, sizeof(tmp))))
+                str_copy(s_dlg.dir, sizeof(s_dlg.dir), b->path);
             ImGui::PopID();
         }
         ImGui::EndCombo();
@@ -254,23 +262,18 @@ void newtab_dialog_draw() {
         s_dlg.dir_ok = dir_exists(path);
     }
     if (!s_dlg.dir_ok) ImGui::TextColored(g_pal.warn, "This folder doesn't exist.");
+    ImGui::PopStyleVar();
 
-    ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::Spacing();
+    // Footer: Cancel / Open, right-aligned.
+    ImGui::Dummy(ImVec2(0.0f, ui_px(8.0f)));
     const bool can_open = g_profiles.count > 0 && s_dlg.dir_ok;
-    ImGui::BeginDisabled(!can_open);
-    ImGui::PushStyleColor(ImGuiCol_Button, g_pal.primary);
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, theme_mix(g_pal.primary, g_pal.on_primary, 0.10f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, theme_mix(g_pal.primary, g_pal.on_primary, 0.18f));
-    ImGui::PushStyleColor(ImGuiCol_Text, g_pal.on_primary);
-    ImGui::PushStyleColor(ImGuiCol_Border, g_pal.primary);
-    const ImVec2 bsize(fs * 6.0f, 0.0f);
-    if (ImGui::Button("Open", bsize)) open = true;
-    ImGui::PopStyleColor(5);
-    ImGui::EndDisabled();
+    const ImVec2 bsize(floorf(fs * 6.5f), 0.0f);
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + field_w - bsize.x * 2.0f - ImGui::GetStyle().ItemSpacing.x);
+    if (ImGui::Button("Cancel", bsize)) cancel = true;
     ImGui::SameLine();
-    bool cancel = ImGui::Button("Cancel", bsize);
+    ImGui::BeginDisabled(!can_open);
+    if (ui_button_primary("Open", bsize)) open = true;
+    ImGui::EndDisabled();
 
     if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
         if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)) open = true;

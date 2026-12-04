@@ -1,5 +1,6 @@
-// UI theme: Follow Windows / Light / Dark, trimmed from peregrine-decomp's theme.cpp (neutral grays, one blue
-// accent, 1 px outlines, small radii) + the fonts (Inter embedded, Cascadia Mono / Consolas with merged fallbacks).
+// UI theme (DESIGN.md §8): Follow Windows / Light / Dark — flat neutral grays, one blue accent, 1 px hairlines,
+// 6 px control / 8 px popup rounding — + the fonts (Inter embedded, Segoe UI Semibold for headings, Cascadia Mono /
+// Consolas with merged fallbacks).
 #include "app/theme.h"
 #include <windows.h>
 #include <math.h>
@@ -20,51 +21,40 @@ ImVec4 theme_mix(ImVec4 a, ImVec4 b, f32 t) {
 
 static ImVec4 alpha(ImVec4 c, f32 a) { return ImVec4(c.x, c.y, c.z, a); }
 
-// ---- theme table ---------------------------------------------------------------------------------------
-// Colors as 0xRRGGBB (peregrine's Light / Dark rows):
-//   page    window background (tab strip)   line     separators
-//   card    selected tab, panels            border   control outlines
-//   raised  input frames, popups            text / dim  body and secondary text
-//   primary accent; ok / warn / error
+// ---- palettes ------------------------------------------------------------------------------------------
+// Colors as 0xRRGGBB. One neutral ramp (page < surface < field, hairline borders) and one accent per mode; hover /
+// press are overlays of the text color so they work on any background (title row, popups, the terminal's tab).
 namespace {
 struct ThemeDef {
-    const char* name;
-    const char* id;
     bool dark;
-    u32 page, card, raised, line, border, text, dim, primary, ok, warn, error;
+    u32 page, surface, field, border, border_strong, text, dim, accent, error, warn, ok;
+    f32 hover, press, shadow;     // overlay / shadow alphas
 };
 }  // namespace
 
 static const ThemeDef THEMES[] = {
-    { "Light", "light", false, 0xF3F3F3, 0xFFFFFF, 0xF7F7F7, 0xE0E0E0, 0x8A8A8A, 0x1F1F1F, 0x5E5E5E, 0x005FB8, 0x0F7B0F, 0x9D5D00, 0xC42B1C },
-    { "Dark", "dark", true, 0x181818, 0x1F1F1F, 0x272727, 0x333333, 0x6E6E6E, 0xE6E6E6, 0xA3A3A3, 0x4CA2F5, 0x6CCB5F, 0xE5B33E, 0xFF6B6B },
+    { false, 0xF3F3F3, 0xFFFFFF, 0xFDFDFD, 0xDEDEDE, 0x9A9A9A, 0x1A1A1A, 0x6B6B6B, 0x0A64D8, 0xC42B1C, 0x9D5D00, 0x0F7B0F, 0.055f, 0.09f, 0.10f },
+    { true, 0x1B1B1B, 0x242424, 0x2C2C2C, 0x383838, 0x8A8A8A, 0xE8E8E8, 0x9B9B9B, 0x4A90E2, 0xF07A74, 0xE5B33E, 0x6CCB5F, 0.065f, 0.10f, 0.32f },
 };
 enum : u32 { ROW_LIGHT, ROW_DARK };
-
-static f32 luminance(ImVec4 c) {     // WCAG relative luminance
-    auto lin = [](f32 v) { return v <= 0.04045f ? v / 12.92f : powf((v + 0.055f) / 1.055f, 2.4f); };
-    return 0.2126f * lin(c.x) + 0.7152f * lin(c.y) + 0.0722f * lin(c.z);
-}
-static f32 contrast(ImVec4 a, ImVec4 b) {
-    const f32 la = luminance(a), lb = luminance(b);
-    return la > lb ? (la + 0.05f) / (lb + 0.05f) : (lb + 0.05f) / (la + 0.05f);
-}
 
 static Palette make_palette(const ThemeDef* d) {
     Palette p;
     p.page = rgb(d->page);
-    p.surface = rgb(d->card);
-    p.container = rgb(d->raised);
-    p.on_surface = rgb(d->text);
-    p.on_surface_variant = rgb(d->dim);
-    p.outline = rgb(d->border);
-    p.outline_variant = rgb(d->line);
-    p.primary = rgb(d->primary);
-    p.on_primary = contrast(p.surface, p.primary) >= contrast(p.on_surface, p.primary) ? p.surface : p.on_surface;
-    p.primary_container = theme_mix(p.surface, p.primary, d->dark ? 0.22f : 0.14f);
-    p.ok = rgb(d->ok);
-    p.warn = rgb(d->warn);
+    p.surface = rgb(d->surface);
+    p.field = rgb(d->field);
+    p.border = rgb(d->border);
+    p.border_strong = rgb(d->border_strong);
+    p.text = rgb(d->text);
+    p.text_dim = rgb(d->dim);
+    p.hover = alpha(p.text, d->hover);
+    p.press = alpha(p.text, d->press);
+    p.accent = rgb(d->accent);
+    p.on_accent = rgb(0xFFFFFF);
     p.error = rgb(d->error);
+    p.warn = rgb(d->warn);
+    p.ok = rgb(d->ok);
+    p.shadow = ImVec4(0, 0, 0, d->shadow);
     return p;
 }
 
@@ -153,8 +143,8 @@ struct MappedFont {
 // %WINDIR%\Fonts files mapped read-only on first use; kept for the process lifetime (the atlas references them,
 // and fallback glyphs are baked lazily). Shared by the UI and mono fonts.
 static MappedFont s_files[] = {
-    { L"CascadiaMono.ttf" }, { L"consola.ttf" }, { L"segoeui.ttf" }, { L"seguisym.ttf" }, { L"seguiemj.ttf" },
-    { L"msgothic.ttc" }, { L"msyh.ttc" }, { L"malgun.ttf" },
+    { L"CascadiaMono.ttf" }, { L"consola.ttf" }, { L"segoeui.ttf" }, { L"seguisb.ttf" }, { L"seguisym.ttf" },
+    { L"seguiemj.ttf" }, { L"msgothic.ttc" }, { L"msyh.ttc" }, { L"malgun.ttf" },
 };
 
 // Fallbacks merged after the main font, in lookup order: symbols / box drawing, Japanese (kana + common kanji),
@@ -216,6 +206,8 @@ void theme_load_fonts() {
     g_fonts.regular = add_embedded_inter();
     if (!g_fonts.regular) g_fonts.regular = add_file_font(L"segoeui.ttf", false);
     if (g_fonts.regular) add_fallbacks();
+    // Headings (window titles, section labels): Segoe UI Semibold; Inter is embedded in one weight only.
+    g_fonts.semibold = add_file_font(L"seguisb.ttf", false);
     // Terminal: Cascadia Mono → Consolas, + the same fallbacks. Merged sources are only consulted for glyphs the
     // mono font lacks; term_view places every glyph on the cell grid, so their metrics don't matter.
     g_fonts.mono = add_file_font(L"CascadiaMono.ttf", false);
@@ -223,6 +215,7 @@ void theme_load_fonts() {
     if (g_fonts.mono) add_fallbacks();
     if (!g_fonts.regular) g_fonts.regular = ImGui::GetIO().Fonts->AddFontDefault();
     if (!g_fonts.mono) g_fonts.mono = g_fonts.regular;
+    if (!g_fonts.semibold) g_fonts.semibold = g_fonts.regular;
 }
 
 // ---- style ---------------------------------------------------------------------------------------------
@@ -235,101 +228,80 @@ void theme_apply_style(f32 scale) {
     ImGuiStyle& s = ImGui::GetStyle();
     const f32 font_scale_main = s.FontScaleMain;
     s = ImGuiStyle();
-    s.WindowPadding = ImVec2(10, 8);
-    s.FramePadding = ImVec2(7, 4);
-    s.ItemSpacing = ImVec2(8, 5);
-    s.ItemInnerSpacing = ImVec2(6, 4);
-    s.CellPadding = ImVec2(6, 2);
-    s.IndentSpacing = 14;
+    s.WindowPadding = ImVec2(10, 8);            // tooltips, toast; menus / dialogs / settings push their own
+    s.FramePadding = ImVec2(10, 6);
+    s.ItemSpacing = ImVec2(8, 8);
+    s.ItemInnerSpacing = ImVec2(8, 6);
+    s.CellPadding = ImVec2(8, 5);
+    s.IndentSpacing = 16;
     s.ScrollbarSize = 10;
-    s.ScrollbarPadding = 1;
-    s.GrabMinSize = 12;
-    s.TabBarOverlineSize = 2;
-    s.TabBarBorderSize = 1;
-    s.TabMinWidthShrink = 80;
-    s.WindowRounding = 4;
-    s.ChildRounding = 3;
-    s.FrameRounding = 3;
-    s.PopupRounding = 4;
-    s.ScrollbarRounding = 4;
-    s.GrabRounding = 2;
-    s.TabRounding = 3;
+    s.ScrollbarPadding = 2;
+    s.GrabMinSize = 10;
+    s.WindowRounding = 8;
+    s.ChildRounding = 6;
+    s.FrameRounding = 6;
+    s.PopupRounding = 8;
+    s.ScrollbarRounding = 8;
+    s.GrabRounding = 6;
+    s.TabRounding = 6;
+    s.MenuItemRounding = 5;
+    s.SelectableRounding = 5;
     s.WindowBorderSize = 1;
     s.ChildBorderSize = 1;
     s.PopupBorderSize = 1;
     s.FrameBorderSize = 1;
     s.TabBorderSize = 0;
-    s.TabCloseButtonMinWidthSelected = -1.0f;       // × always on the selected tab, on the others while hovered
-    s.TabCloseButtonMinWidthUnselected = 0.0f;
+    s.TabBarBorderSize = 0;
+    s.TabBarOverlineSize = 0;
     s.SeparatorTextBorderSize = 1;
-    s.DisabledAlpha = 0.45f;
+    s.DisabledAlpha = 0.4f;
     s.WindowTitleAlign = ImVec2(0.0f, 0.5f);
     s.ScaleAllSizes(scale);
     s.FontScaleDpi = scale;
     s.FontScaleMain = font_scale_main;
-    s.FontSizeBase = roundf(15.0f * scale) / scale;    // whole-pixel body text (15 px at 100 %)
+    s.FontSizeBase = roundf(14.0f * scale) / scale;    // whole-pixel body text (14 px at 100 %)
 
+    // Everything is flat: fills from the ramp, 1 px borders, overlays for hover / press. Title bars, tabs and grips
+    // are never ImGui's (titlebar.cpp, tabbar.cpp, ui_draw.cpp draw their own).
     ImVec4* c = s.Colors;
     const ImVec4 none = { 0, 0, 0, 0 };
-    const ImVec4 t = p.on_surface;
     const bool dark = theme_is_dark();
-    c[ImGuiCol_Text] = p.on_surface;
-    c[ImGuiCol_TextDisabled] = p.on_surface_variant;
+    for (int i = 0; i < ImGuiCol_COUNT; ++i) c[i] = none;
+    c[ImGuiCol_Text] = p.text;
+    c[ImGuiCol_TextDisabled] = p.text_dim;
     c[ImGuiCol_WindowBg] = p.surface;
-    c[ImGuiCol_ChildBg] = none;
-    c[ImGuiCol_PopupBg] = dark ? p.container : p.surface;
-    c[ImGuiCol_MenuBarBg] = p.page;
-    c[ImGuiCol_TitleBg] = p.page;
-    c[ImGuiCol_TitleBgActive] = theme_mix(p.page, p.on_surface, 0.05f);
-    c[ImGuiCol_TitleBgCollapsed] = p.page;
-    c[ImGuiCol_Border] = theme_mix(p.outline_variant, p.outline, 0.4f);
-    c[ImGuiCol_BorderShadow] = none;
-    c[ImGuiCol_FrameBg] = p.container;
-    c[ImGuiCol_FrameBgHovered] = theme_mix(p.container, p.on_surface, 0.06f);
-    c[ImGuiCol_FrameBgActive] = theme_mix(p.container, p.on_surface, 0.12f);
-    c[ImGuiCol_ScrollbarBg] = none;
-    c[ImGuiCol_ScrollbarGrab] = alpha(p.outline, 0.45f);
-    c[ImGuiCol_ScrollbarGrabHovered] = alpha(p.outline, 0.7f);
-    c[ImGuiCol_ScrollbarGrabActive] = p.outline;
-    c[ImGuiCol_CheckMark] = p.primary;
-    c[ImGuiCol_SliderGrab] = p.primary;
-    c[ImGuiCol_SliderGrabActive] = theme_mix(p.primary, p.on_surface, 0.25f);
-    c[ImGuiCol_Button] = none;                          // outlined (frame border)
-    c[ImGuiCol_ButtonHovered] = alpha(t, 0.08f);
-    c[ImGuiCol_ButtonActive] = alpha(t, 0.14f);
-    c[ImGuiCol_Header] = p.primary_container;
-    c[ImGuiCol_HeaderHovered] = theme_mix(dark ? p.container : p.surface, p.on_surface, 0.08f);
-    c[ImGuiCol_HeaderActive] = theme_mix(p.primary_container, p.on_surface, 0.08f);
-    c[ImGuiCol_Separator] = p.outline_variant;
-    c[ImGuiCol_SeparatorHovered] = p.primary;
-    c[ImGuiCol_SeparatorActive] = p.primary;
-    c[ImGuiCol_ResizeGrip] = none;
-    c[ImGuiCol_ResizeGripHovered] = alpha(p.primary, 0.5f);
-    c[ImGuiCol_ResizeGripActive] = p.primary;
-    c[ImGuiCol_InputTextCursor] = p.on_surface;
-    // Tab strip: one flat page-colored strip; the selected tab takes the surface color with the accent overline.
-    c[ImGuiCol_Tab] = p.page;
-    c[ImGuiCol_TabHovered] = theme_mix(p.page, p.on_surface, 0.07f);
-    c[ImGuiCol_TabSelected] = p.surface;
-    c[ImGuiCol_TabSelectedOverline] = p.primary;
-    c[ImGuiCol_TabDimmed] = p.page;
-    c[ImGuiCol_TabDimmedSelected] = p.surface;
-    c[ImGuiCol_TabDimmedSelectedOverline] = theme_mix(p.surface, p.primary, 0.5f);
-    c[ImGuiCol_DockingPreview] = alpha(p.primary, 0.4f);
-    c[ImGuiCol_DockingEmptyBg] = p.page;
-    c[ImGuiCol_PlotLines] = p.primary;
-    c[ImGuiCol_PlotLinesHovered] = p.error;
-    c[ImGuiCol_PlotHistogram] = p.primary;
-    c[ImGuiCol_PlotHistogramHovered] = p.primary;
-    c[ImGuiCol_TableHeaderBg] = theme_mix(p.surface, p.on_surface, 0.04f);
-    c[ImGuiCol_TableBorderStrong] = p.outline_variant;
-    c[ImGuiCol_TableBorderLight] = p.outline_variant;
-    c[ImGuiCol_TableRowBg] = none;
-    c[ImGuiCol_TableRowBgAlt] = alpha(t, 0.03f);
-    c[ImGuiCol_TextSelectedBg] = alpha(p.primary, 0.30f);
-    c[ImGuiCol_TextLink] = p.primary;
-    c[ImGuiCol_NavCursor] = p.primary;
-    c[ImGuiCol_ModalWindowDimBg] = ImVec4(0, 0, 0, dark ? 0.45f : 0.25f);
+    c[ImGuiCol_PopupBg] = p.surface;
+    c[ImGuiCol_TitleBg] = c[ImGuiCol_TitleBgActive] = c[ImGuiCol_TitleBgCollapsed] = p.surface;
+    c[ImGuiCol_MenuBarBg] = p.surface;
+    c[ImGuiCol_Border] = p.border;
+    c[ImGuiCol_FrameBg] = p.field;
+    c[ImGuiCol_FrameBgHovered] = theme_mix(p.field, p.text, 0.035f);
+    c[ImGuiCol_FrameBgActive] = p.field;
+    c[ImGuiCol_ScrollbarGrab] = alpha(p.text, dark ? 0.20f : 0.24f);
+    c[ImGuiCol_ScrollbarGrabHovered] = alpha(p.text, dark ? 0.32f : 0.36f);
+    c[ImGuiCol_ScrollbarGrabActive] = alpha(p.text, dark ? 0.42f : 0.46f);
+    c[ImGuiCol_CheckMark] = p.accent;
+    c[ImGuiCol_SliderGrab] = p.accent;
+    c[ImGuiCol_SliderGrabActive] = p.accent;
+    c[ImGuiCol_Button] = p.field;                       // secondary buttons: field fill + 1 px border
+    c[ImGuiCol_ButtonHovered] = theme_mix(p.field, p.text, dark ? 0.06f : 0.04f);
+    c[ImGuiCol_ButtonActive] = theme_mix(p.field, p.text, dark ? 0.10f : 0.08f);
+    c[ImGuiCol_Header] = p.hover;
+    c[ImGuiCol_HeaderHovered] = p.hover;
+    c[ImGuiCol_HeaderActive] = p.press;
+    c[ImGuiCol_Separator] = p.border;
+    c[ImGuiCol_SeparatorHovered] = p.border;
+    c[ImGuiCol_SeparatorActive] = p.accent;
+    c[ImGuiCol_InputTextCursor] = p.text;
+    c[ImGuiCol_TableHeaderBg] = none;
+    c[ImGuiCol_TableBorderStrong] = p.border;
+    c[ImGuiCol_TableBorderLight] = p.border;
+    c[ImGuiCol_TableRowBgAlt] = alpha(p.text, 0.025f);
+    c[ImGuiCol_TextSelectedBg] = alpha(p.accent, dark ? 0.40f : 0.25f);
+    c[ImGuiCol_TextLink] = p.accent;
+    c[ImGuiCol_NavCursor] = p.accent;
+    c[ImGuiCol_NavWindowingDimBg] = ImVec4(0, 0, 0, 0.2f);
+    c[ImGuiCol_ModalWindowDimBg] = ImVec4(0, 0, 0, dark ? 0.40f : 0.18f);
 }
 
 void theme_help(const char* text) {
