@@ -1,8 +1,8 @@
 """Generates the sane-term app icon from the pixel-art grids below (single source of truth).
 
-One design: a square, borderless black terminal window (4:3-ish, wider than tall) with a gray header, three
-monochrome window-control dots at the top right, and mock terminal text (white prompt lines with green prompt
-markers, gray output lines). GRID_16 is the master (svg, 16/32/48/64/128/256); GRID_20 is the same drawing for
+One design: a square, borderless black terminal window (14 x 12, a little wider than tall) with a gray header, three
+monochrome window-control dots at the top right, and two chunky (2 px) lines of mock terminal text (a green prompt
+marker + white words, then gray output). GRID_16 is the master (svg, 16/32/48/64/128/256); GRID_20 is the same drawing for
 125 % DPI (20/40). Each size is a nearest-neighbor integer scale of the largest grid that divides it; 24 (150 %) is
 the 20 grid centered with a transparent margin, so no size is ever resampled.
 Writes assets/icon.svg, assets/icon-256.png and src/app/sane-term.ico (PNG entries).
@@ -26,43 +26,45 @@ PALETTE = {
     'C': (0x4E, 0xC9, 0x7A, 255),  # prompt marker
 }
 
+# 14 x 12 window: 3-row header with 1 px dots, two chunky (2 px) text lines.
 GRID_16 = [
     "................",
     "................",
-    "HHHHHHHHHHHHHHHH",
-    "HHHHHHHHHdHdHdHH",
-    "HHHHHHHHHHHHHHHH",
-    "KKKKKKKKKKKKKKKK",
-    "KCKWWWWKWWWKKKKK",
-    "KKKKKKKKKKKKKKKK",
-    "KttttKtttttKttKK",
-    "KKKKKKKKKKKKKKKK",
-    "KtttKttttttKKKKK",
-    "KKKKKKKKKKKKKKKK",
-    "KCKWWKWWKKKKKKKK",
-    "KKKKKKKKKKKKKKKK",
+    ".HHHHHHHHHHHHHH.",
+    ".HHHHHHHHdHdHdH.",
+    ".HHHHHHHHHHHHHH.",
+    ".KKKKKKKKKKKKKK.",
+    ".KKKKKKKKKKKKKK.",
+    ".KCCKWWWWKWWWKK.",
+    ".KCCKWWWWKWWWKK.",
+    ".KKKKKKKKKKKKKK.",
+    ".KttttKttttKttK.",
+    ".KttttKttttKttK.",
+    ".KKKKKKKKKKKKKK.",
+    ".KKKKKKKKKKKKKK.",
     "................",
     "................",
 ]
 
+# The same drawing for 20 / 40 px: 16 x 14 window, same header, dots, line height and gaps.
 GRID_20 = [
     "....................",
     "....................",
     "....................",
-    "HHHHHHHHHHHHHHHHHHHH",
-    "HHHHHHHHHHHHHdHdHdHH",
-    "HHHHHHHHHHHHHHHHHHHH",
-    "KKKKKKKKKKKKKKKKKKKK",
-    "KCKWWWWWKWWWWKKKKKKK",
-    "KKKKKKKKKKKKKKKKKKKK",
-    "KtttttKttttttKtttKKK",
-    "KKKKKKKKKKKKKKKKKKKK",
-    "KttttKtttttttKKKKKKK",
-    "KKKKKKKKKKKKKKKKKKKK",
-    "KtttttttKttttKttKKKK",
-    "KKKKKKKKKKKKKKKKKKKK",
-    "KCKWWWKWWKKKKKKKKKKK",
-    "KKKKKKKKKKKKKKKKKKKK",
+    "..HHHHHHHHHHHHHHHH..",
+    "..HHHHHHHHHHdHdHdH..",
+    "..HHHHHHHHHHHHHHHH..",
+    "..KKKKKKKKKKKKKKKK..",
+    "..KKKKKKKKKKKKKKKK..",
+    "..KKKKKKKKKKKKKKKK..",
+    "..KCCKWWWWWKWWWWKK..",
+    "..KCCKWWWWWKWWWWKK..",
+    "..KKKKKKKKKKKKKKKK..",
+    "..KtttttKttttKtttK..",
+    "..KtttttKttttKtttK..",
+    "..KKKKKKKKKKKKKKKK..",
+    "..KKKKKKKKKKKKKKKK..",
+    "..KKKKKKKKKKKKKKKK..",
     "....................",
     "....................",
     "....................",
