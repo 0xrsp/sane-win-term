@@ -37,7 +37,9 @@ Get `sane-term.exe` from [Releases](https://github.com/0xrsp/sane-win-term/relea
 
 You need [LLVM](https://github.com/llvm/llvm-project/releases) (`clang-cl`, `lld-link`, `llvm-rc` on `PATH`), CMake ≥
 3.29, Ninja, Visual Studio or its Build Tools (only for the MSVC headers and libraries) and the Windows SDK. No
-developer prompt (`vcvars`) is needed. All other dependencies are vendored in `third_party/`.
+developer prompt (`vcvars`) is needed. All other dependencies are in `third_party/`: vendored, and
+[libzcomms](https://github.com/0xrsp/libzcomms) as a git submodule (clone with `--recursive`, or run
+`git submodule update --init`).
 
 ```
 cmake --preset release
@@ -58,5 +60,5 @@ tabs, ship `sane-term-broker.exe` next to the host's exe and pass it to `sane::s
 
 ## License
 
-Code in `third_party/` keeps its own license (Dear ImGui MIT, Inter OFL 1.1). See
+Code in `third_party/` keeps its own license (Dear ImGui MIT, libzcomms MIT, Inter OFL 1.1). See
 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).

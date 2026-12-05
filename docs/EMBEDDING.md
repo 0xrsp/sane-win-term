@@ -54,3 +54,13 @@ which would then have to recognize `--pty-broker` first thing and call `sane::br
   ever runs elevated), (b) use Overseer.exe, (c) no admin tabs in the ADE (hide the Admin buttons; needs a host flag).
 - Suggested: (a). The ADE process itself isn't locked down like sane-term.exe (CEF, debuggers), so a live admin tab
   inside it is more exposed than in sane-term (DESIGN.md §12 "Embedded"); decide whether that is acceptable or (c).
+
+## 6. libzcomms in both
+
+We use libzcomms (DESIGN.md decision 16) and so will the ADE (libzcomms' `docs/MIGRATION.md`). Its names are global,
+so one process can hold only one copy, and nothing else may define the same names.
+
+- Decide: the ADE adds libzcomms itself, `add_subdirectory`s it *before* ours (our CMake then skips its copy) and
+  keeps both submodules on the same commit. The ADE's own global copies that clash with libzcomms (`Vec`, `str_copy`,
+  `utf8_from_wide`, `timer_now`, `ini_*`, ...) have to go first — at least its `core` migration lands before the embed.
+- Suggested: migrate the ADE's core / text / fs / os / ui to libzcomms first (its plan in libzcomms), then embed.
