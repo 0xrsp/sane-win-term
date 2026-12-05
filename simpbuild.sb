@@ -13,13 +13,13 @@ lib imgui
     use sane_flags
 
 # libzcomms (git submodule): zc_ui builds against our imgui.
-import third_party/libzcomms/libzcomms_ui.sb
+require libzcomms third_party/libzcomms
 
 # Embeddable terminal library + standalone elevated broker.
 import sane_term.sb
 
 # libextupdate (git submodule): standalone sane-term.exe only (embedding hosts handle their own updates).
-import third_party/libextupdate/libextupdate.sb
+require libextupdate third_party/libextupdate
 
 # sane-term.exe: the standalone host. GUI- and updater-only DLLs load on first use (delay-loaded).
 exe sane-term windows

@@ -63,7 +63,7 @@ ImGui); `sane_term` (static lib) = `src/ui` on top of it + `zc_ui` + ImGui: what
 
 simpbuild + clang-cl + lld + llvm-rc (configs `debug`, `release`, outputs in `build/sb-<config>`). C++20, `/EHs-c- /GR-`, `/W4`
 warning-free, static CRT. Built on its own (`simpbuild.sb`) it makes `sane-term.exe`, `sane-term-broker.exe` and the
-tests; imported by a host (`sane_term.sb`, §13) it provides the `sane_term` library and `sane-term-broker.exe`. Dear
+tests; required by a host (`sane_term.sb`, §13) it provides the `sane_term` library and `sane-term-broker.exe`. Dear
 ImGui (v1.93.1-docking, vendored) is built with `IMGUI_USE_WCHAR32` so every Unicode scalar can be a glyph. Inter Regular is embedded as an `RCDATA` resource (`src/app/gui.rc`); the terminal font comes
 from `%WINDIR%\Fonts` (Cascadia Mono → Consolas).
 
@@ -497,14 +497,14 @@ same-user code trying to borrow elevation through the GUI.
 ## 13. Embedding (library)
 
 The terminal is also a static library for other Dear ImGui applications on Win32 (first user: multi-acc-ade, as a
-git submodule). The host imports `sane_term.sb` (`import <path>/sane_term.sb`) and links `sane_term`;
+git submodule). The host requires `sane_term` (`require sane_term <path>`) and links `sane_term`;
 `include/sane_term.h` is the whole contract (its header comment shows the call sequence). sane-term.exe makes the same
 calls (decision 14).
 
 - **Isolation**: all code is in namespace `sane`; `src/` is a private include path, so the host's own `term/term.h`,
   `Config`, `g_config` ... never meet ours. The shared code is libzcomms (global names, no namespace): the host provides
-  libzcomms and its own `imgui` target (same Dear ImGui version with `IMGUI_USE_WCHAR32`: one ImGui, one context)
-  before importing `sane_term.sb`, and must not carry its own global copies of the same names (`Vec`, `str_copy`,
+  libzcomms (its `require libzcomms` wins over ours) and its own `imgui` target (same Dear ImGui version with `IMGUI_USE_WCHAR32`: one ImGui, one context)
+  and must not carry its own global copies of the same names (`Vec`, `str_copy`,
   `timer_now`, ...). Compile flags stay private and link options (CFG, CET, DLL search) stay on our exes. The CRT must
   match (static).
 - **Host → library** (`Host`): the HWND (clipboard, folder picker parent, key routing; `set_window` when created

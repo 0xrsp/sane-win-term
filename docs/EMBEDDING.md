@@ -1,7 +1,7 @@
 # Embedding in multi-acc-ade — open decisions
 
 How the library works: [DESIGN.md §13](DESIGN.md). These are the choices left for the integration into
-`K:\source\multi-acc-ade` (submodule + `import .../sane_term.sb`, replacing its own terminal panel). Remove each one from
+`K:\source\multi-acc-ade` (submodule + `require sane_term ...`, replacing its own terminal panel). Remove each one from
 here once it is decided and recorded (DESIGN.md decision log / §13). Decided: decision 17.
 
 ## 1. The embedded tab strip's size

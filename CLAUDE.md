@@ -43,7 +43,7 @@ sane-term.exe is a host of that library like any other (DESIGN.md §13). Archite
 - It is linked into other programs: all code lives in `namespace sane` (new files too: open it after the includes),
   `src/` stays a private include path, only `include/sane_term.h` is public. Nothing in `src/ui` may assume it owns
   the window, the ImGui style or the process (that's `src/app`); host services go through `ui/host.h`. The library
-  must keep building when imported (`sane_term.sb`) next to a host's own `imgui` target.
+  must keep building when required as a package (`sane_term.sb`) next to a host's own `imgui` target.
 - ODR: types local to one `.cpp` go in an anonymous namespace; header types are unique project-wide.
 - Use Win32 APIs directly. No dependencies beyond Dear ImGui, Inter (vendored), libzcomms / libextupdate (submodules) and the Windows
   SDK without discussing first. Vendored code in `third_party/` is never edited by hand (update procedure in

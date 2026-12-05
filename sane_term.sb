@@ -1,7 +1,9 @@
-# sane_term: embeddable library manifest for host applications (e.g. multi-acc-ade, DESIGN.md §13).
-# Imported with `import <path>/sane_term.sb`: assumes the host already provides `imgui` (same Dear ImGui
-# version, with IMGUI_USE_WCHAR32) and libzcomms (`zc_core`, `zc_text`, `zc_fs`, `zc_os`, `zc_ui`).
-# Targets are marked `manual` so hosts only build what they `use` / `after`.
+# sane_term: embeddable simpbuild package manifest for host applications (e.g. multi-acc-ade, DESIGN.md §13).
+# Required with `require sane_term <path>`: assumes the host provides `imgui` (same Dear ImGui version, with
+# IMGUI_USE_WCHAR32). If the host also requires `libzcomms`, the host's copy wins; otherwise this package's own
+# submodule is used. Only targets the host uses / reaches via `after` are built (package targets are on demand).
+
+require libzcomms third_party/libzcomms
 
 # Precompiled header: the SDK + CRT + STL most TUs pull through project headers.
 set sane_pch <windows.h> <atomic> <math.h> <stdio.h> <stdlib.h> <string.h>
@@ -26,7 +28,6 @@ lib sane_core
     public use zc_core zc_text zc_fs zc_os
     public syslibs advapi32 shell32 ole32
     pch $(sane_pch)
-    manual
 
 # The library hosts link (sane_term.h): the terminal UI. Only include/ is public.
 lib sane_term
@@ -36,7 +37,6 @@ lib sane_term
     use sane_flags sane_warnings
     public syslibs comdlg32 shell32 ole32
     pch $(sane_pch) imgui.h
-    manual
 
 # The elevated helper on its own (core only: no UI in the elevated process).
 exe sane-term-broker windows
@@ -44,4 +44,3 @@ exe sane-term-broker windows
     use sane_core sane_flags sane_warnings sane_exe_flags
     ldflags /MANIFEST:NO
     rcdeps src/app/app.manifest src/version.h
-    manual
