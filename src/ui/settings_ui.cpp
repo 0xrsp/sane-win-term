@@ -8,6 +8,7 @@
 #include "ui/theme.h"
 #include "ui/ui_draw.h"
 #include "config/config.h"
+#include "zc/pathsafe.h"
 #include "zc/str.h"
 #include "zc/timer.h"
 #include "imgui.h"
@@ -160,7 +161,7 @@ static u8 dir_state_cached(u32 slot, const char* raw, char* resolved, u32 cap) {
     if (strcmp(d->path, resolved) != 0 || now - d->at > DIR_CHECK_SECONDS) {
         str_copy(d->path, sizeof(d->path), resolved);
         if (!resolved[0]) d->state = DIR_MISSING;
-        else if (path_is_network(resolved)) d->state = DIR_UNCHECKED;
+        else if (path_may_be_remote(resolved)) d->state = DIR_UNCHECKED;
         else d->state = path_is_dir(resolved) ? DIR_EXISTS : DIR_MISSING;
         d->at = now;
     }

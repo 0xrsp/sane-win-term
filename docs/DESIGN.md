@@ -291,8 +291,9 @@ Dir=K:\source                   ; empty = DefaultDir
 - Mouse: drag selects (Alt+drag = block), double-click word, triple-click line, right-click = copy if selection else
   paste (conhost / ConEmu behavior), wheel scrolls the scrollback (or reports to the app in mouse mode, Shift
   overrides). Ctrl + mouse over an `http://` / `https://` URL underlines it with a hand cursor; Ctrl+click opens it
-  in the default browser (`ShellExecuteW`, also in mouse mode: the click isn't reported). URLs are found in the
-  shown text (`term_url_at`, `src/term/link.cpp`), across wrapped lines.
+  in the default browser (`shell_open`, zc/shellopen.h; also in mouse mode: the click isn't reported). URLs are
+  found in the shown text (`term_url_at`, `src/term/link.cpp`), across wrapped lines; only those that also pass
+  `url_web_safe` (zc/pathsafe.h) are links, so the tooltip shows exactly what a click opens.
 - Render: ImGui draw list per visible row — background runs merged, glyphs placed per cell at `col × cell_w`
   (fallback glyphs never shift the grid), bold = bright color + 1 px faux-bold, underline / strike as lines, cursor
   block / bar / underline (blinking, hollow when unfocused), selection overlay. Cell size from the mono font at the

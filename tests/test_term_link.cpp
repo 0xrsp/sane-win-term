@@ -1,5 +1,6 @@
 // URL detection under the mouse (Ctrl+click).
 #include "test_term_util.h"
+#include "zc/pathsafe.h"
 
 using namespace sane;
 
@@ -103,5 +104,20 @@ TEST(test_term_link_long, "term: long URL runs are bounded") {
         const u32 n = term_url_at(&t, TermPos{ 0, 2 }, &a, &b, buf, sizeof(buf));
         CHECKF(n == (extra == 0 ? TERM_URL_MAX : 0u), "extra %u: %u", extra, n);
         term_free(&t);
+    }
+}
+
+TEST(test_term_link_web_safe, "term: every URL found passes url_web_safe (what the view opens)") {
+    // Every byte inside the path and in front of the host: whatever term_url_at returns is something the view's
+    // url_web_safe check lets through, so no link is shown that a click would then refuse.
+    char s[32];
+    for (u32 c = 0x01; c < 0x100; ++c) {
+        if (c == 0x1B || c == '\r' || c == '\n') continue;
+        snprintf(s, sizeof(s), "https://x.io/a%cb", (char)c);
+        const char* u = url_at(s, 0, 9);
+        CHECKF(u[0] && url_web_safe(u), "char 0x%02X: \"%s\"", c, u);
+        snprintf(s, sizeof(s), "http://%cx.io", (char)c);
+        u = url_at(s, 0, 2);
+        CHECKF(!u[0] || url_web_safe(u), "host char 0x%02X: \"%s\"", c, u);
     }
 }
