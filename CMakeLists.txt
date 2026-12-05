@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.29)
-project(sane-win-term VERSION 0.2.0 LANGUAGES C CXX RC)
+project(sane-win-term VERSION 0.3.0 LANGUAGES C CXX RC)
 
 if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang" OR NOT CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
     message(FATAL_ERROR "Build with clang-cl (see CMakePresets.json)")
