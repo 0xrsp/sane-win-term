@@ -30,15 +30,12 @@ static bool system_dir(wchar_t* out, u32 cap) {
     return n > 0 && n < cap;
 }
 
-// UTF-8 copy that refuses to truncate (a cut path could name another file).
-static bool to_utf8_exact(char* out, u32 cap, const wchar_t* s) { return utf8_from_wide(out, cap, s) > 0; }
-
 bool shell_system_exe(const char* name, char* out, u32 cap) {
     if (cap) out[0] = 0;
     wchar_t sys[WPATH_MAX], wname[256], exe[WPATH_MAX];
     if (!system_dir(sys, WPATH_MAX) || !wide_from_utf8(wname, ARRAY_COUNT(wname), name)) return false;
     if (_snwprintf_s(exe, WPATH_MAX, _TRUNCATE, L"%s\\%s", sys, wname) < 0 || !file_exists_w(exe)) return false;
-    return to_utf8_exact(out, cap, exe);
+    return utf8_from_wide(out, cap, exe) > 0;     // never truncated: a cut path could name another file
 }
 
 // <git>\bin\bash.exe when it exists.
@@ -49,7 +46,7 @@ static bool git_bash_in(const wchar_t* git_dir, char* out, u32 cap) {
     const wchar_t* sep = n && (git_dir[n - 1] == L'\\' || git_dir[n - 1] == L'/') ? L"" : L"\\";
     if (_snwprintf_s(bash, WPATH_MAX, _TRUNCATE, L"%s%sbin\\bash.exe", git_dir, sep) < 0) return false;
     if (!file_exists_w(bash)) return false;
-    return to_utf8_exact(out, cap, bash);
+    return utf8_from_wide(out, cap, bash) > 0;
 }
 
 static bool git_bash_from_registry(HKEY root, char* out, u32 cap) {
@@ -108,7 +105,7 @@ static bool pwsh_in_program_files(char* out, u32 cap) {
         wcsncpy_s(best, exe, _TRUNCATE);
     } while (FindNextFileW(h, &fd));
     FindClose(h);
-    return best_rank >= 0 && to_utf8_exact(out, cap, best);
+    return best_rank >= 0 && utf8_from_wide(out, cap, best) > 0;
 }
 
 static bool is_absolute_w(const wchar_t* p) {
@@ -150,7 +147,7 @@ bool shell_find_on_path(const char* name, char* out, u32 cap, bool* per_user) {
             wchar_t exe[WPATH_MAX];
             const wchar_t* sep = dir[len - 1] == L'\\' || dir[len - 1] == L'/' ? L"" : L"\\";
             if (_snwprintf_s(exe, WPATH_MAX, _TRUNCATE, L"%s%s%s", dir, sep, wname) < 0 || !file_exists_w(exe)) continue;
-            if (!to_utf8_exact(out, cap, exe)) continue;
+            if (!utf8_from_wide(out, cap, exe)) continue;
             ok = true;
             // Machine-wide when it lives in Program Files or the Windows directory; else (WindowsApps alias, scoop,
             // a user PATH entry) per-user. Compared on the normalized path: a PATH entry such as

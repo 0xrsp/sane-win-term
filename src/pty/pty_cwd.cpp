@@ -1,6 +1,8 @@
 // Current directory of a child process: PEB -> ProcessParameters -> CurrentDirectory.DosPath (64-bit layout).
 #include "pty/pty_internal.h"
+#include "zc/str.h"
 #include <stdlib.h>
+#include <wchar.h>
 
 namespace sane {
 
@@ -54,8 +56,8 @@ bool process_query_cwd(HANDLE process, char* out, u32 cap) {
     if (ok) {
         if (n > 1 && w[n - 1] == L'\\' && !(n == 3 && w[1] == L':')) --n;     // keep "C:\"
         w[n] = 0;
-        const int need = WideCharToMultiByte(CP_UTF8, 0, w, (int)n + 1, nullptr, 0, nullptr, nullptr);
-        ok = need > 1 && (u32)need <= cap && WideCharToMultiByte(CP_UTF8, 0, w, (int)n + 1, out, (int)cap, nullptr, nullptr) > 0;
+        // Whole path or nothing: no embedded NUL cutting it short, never truncated to fit `out`.
+        ok = wcslen(w) == n && utf8_from_wide(out, cap, w) > 0;
         if (!ok) out[0] = 0;
     }
     free(w);

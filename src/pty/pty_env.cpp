@@ -1,6 +1,7 @@
 // Environment block for a child: inherited environment + profile extras, sorted as CreateProcessW expects; elevated
 // children lose code-injecting variables and never search their current directory for programs.
 #include "pty/pty_internal.h"
+#include "zc/str.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -80,12 +81,9 @@ bool env_build_block(const wchar_t* base, const char* extras, bool elevated, Vec
     const u32 extras_len = extras ? (u32)strnlen(extras, MAX_EXTRAS_BYTES + 1) : 0;
     if (extras_len > MAX_EXTRAS_BYTES) ok = false;
     else if (extras_len) {
-        const int n = MultiByteToWideChar(CP_UTF8, 0, extras, (int)extras_len, nullptr, 0);
-        wide = n > 0 ? (wchar_t*)malloc(((size_t)n + 1) * sizeof(wchar_t)) : nullptr;
+        wide = wide_dup(extras, extras_len);
         if (!wide) ok = false;
         else {
-            MultiByteToWideChar(CP_UTF8, 0, extras, (int)extras_len, wide, n);
-            wide[n] = 0;
             for (wchar_t* line = wide; *line;) {
                 wchar_t* end = line;
                 while (*end && *end != L'\n') ++end;
