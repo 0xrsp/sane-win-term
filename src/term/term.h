@@ -191,7 +191,16 @@ void term_word_at(const Term* t, TermPos p, const char* extra, TermPos* a, TermP
 // Whole logical line (following LINE_WRAPPED continuations both ways), for triple-click.
 void term_line_at(const Term* t, TermPos p, TermPos* a, TermPos* b);
 
-// ---- character widths (charwidth.cpp) -------------------------------------------------------------------
+// ---- links (link.cpp) ------------------------------------------------------------------------------------
+
+constexpr u32 TERM_URL_MAX = 2048;      // longer URLs are cut here
+
+// The http:// / https:// URL shown around `p` (printable ASCII only, across wrapped lines, trailing punctuation and
+// unbalanced closing brackets dropped). Writes it NUL-terminated to `out` and its first / last cell to a / b;
+// returns its length, 0 when there is none (or it doesn't fit in cap - 1 bytes).
+u32 term_url_at(const Term* t, TermPos p, TermPos* a, TermPos* b, char* out, u32 cap);
+
+// ---- character widths (charwidth.cpp)-------------------------------------------------------------------
 
 // 0 (combining / zero-width / control), 1, or 2 (East Asian wide / fullwidth, emoji presentation).
 u32 char_width(u32 cp);

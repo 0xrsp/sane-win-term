@@ -290,7 +290,9 @@ Dir=K:\source                   ; empty = DefaultDir
   Ctrl+Shift+Home / End top / bottom, Ctrl+= / Ctrl+- / Ctrl+0 font size, Ctrl+wheel zoom, Ctrl+, settings.
 - Mouse: drag selects (Alt+drag = block), double-click word, triple-click line, right-click = copy if selection else
   paste (conhost / ConEmu behavior), wheel scrolls the scrollback (or reports to the app in mouse mode, Shift
-  overrides).
+  overrides). Ctrl + mouse over an `http://` / `https://` URL underlines it with a hand cursor; Ctrl+click opens it
+  in the default browser (`ShellExecuteW`, also in mouse mode: the click isn't reported). URLs are found in the
+  shown text (`term_url_at`, `src/term/link.cpp`), across wrapped lines.
 - Render: ImGui draw list per visible row — background runs merged, glyphs placed per cell at `col × cell_w`
   (fallback glyphs never shift the grid), bold = bright color + 1 px faux-bold, underline / strike as lines, cursor
   block / bar / underline (blinking, hollow when unfocused), selection overlay. Cell size from the mono font at the
@@ -393,6 +395,12 @@ Dir=K:\source                   ; empty = DefaultDir
     so their exe never runs elevated; sane-term.exe stays one file and its own broker. The split was checked against
     the previous build: `--shot` screenshots of 11 dev-flag scenarios (menus, dialogs, settings pages, admin pill,
     light theme, maximized) are byte-identical, and so are `--type` output and the saved ini.
+15. Clickable links are plain-text URLs under Ctrl+click (Windows Terminal's gesture; a plain click stays a
+    selection). Only `http` / `https` and printable ASCII (no spaces, quotes, `<>` etc., no concealed cells), so
+    what opens is exactly the text shown: no look-alike Unicode hosts, no other URL schemes / file paths handed to
+    the shell, nothing that could split a command line. Trailing sentence punctuation and unbalanced `)` / `]` are
+    dropped. OSC 8 hyperlinks stay ignored (their target is hidden behind arbitrary text and would need per-cell
+    link storage).
 
 ## 11. Implementation notes (Phase 1 interpretations)
 
@@ -441,7 +449,8 @@ same-user code trying to borrow elevation through the GUI.
   sessions freed, env denylist, safe program resolution). **Residual risk (accepted, mixed window)**: while an admin
   tab is open, same-user code that can get around the lockdown (e.g. hardware-level input automation, a kernel /
   admin attacker) can still type into it; Windows Terminal's separate elevated window would close this.
-- **Terminal output**: replies are numeric only (no title / OSC / DECRQSS echo); OSC 8 / 52 ignored; OSC 7 / 9;9
+- **Terminal output**: replies are numeric only (no title / OSC / DECRQSS echo); OSC 8 / 52 ignored; Ctrl+click
+  opens only visible ASCII `http(s)` URLs and only on trusted input (§10.15); OSC 7 / 9;9
   accepted only as local drive or POSIX paths (OSC 7 host must be empty, `localhost` or this machine) and
   re-validated by the GUI (`core/pathcheck`); titles are cleaned of C0 / C1 / bidi / format characters
   (`core/textclean`) and a non-elevated tab can't claim `Administrator:`; output is fed in 1 KiB slices with the lock
