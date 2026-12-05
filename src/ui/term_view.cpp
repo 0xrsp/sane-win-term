@@ -8,6 +8,8 @@
 #include "ui/theme.h"
 #include "ui/ui_draw.h"
 #include "zc/clipboard.h"
+#include "zc/pathsafe.h"
+#include "zc/shellopen.h"
 #include "zc/str.h"
 #include "zc/timer.h"
 #include "imgui.h"
@@ -17,7 +19,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <windows.h>
-#include <shellapi.h>
 
 namespace sane {
 
@@ -705,7 +706,8 @@ static void handle_mouse_select(Tab* tab, const Grid& g, const Metrics& m, bool 
 // ---- links (Ctrl+click) ----------------------------------------------------------------------------------
 
 // Ctrl + mouse over a URL: v->link_* for the underline and the hand cursor; a left click opens it in the default
-// browser (http / https only, term_url_at) and returns true (the click is not a selection / mouse report).
+// browser (http / https only: term_url_at, then url_web_safe) and returns true (the click is not a selection / mouse
+// report). Only a URL that passes both is a link, so the tooltip shows exactly what a click opens.
 static bool handle_link(Tab* tab, const Grid& g, const Metrics& m, bool hovered) {
     TermView* v = &tab->view;
     v->link_hover = false;
@@ -717,6 +719,7 @@ static bool handle_link(Tab* tab, const Grid& g, const Metrics& m, bool hovered)
     AcquireSRWLockShared(&tab->lock);
     v->link_hover = term_url_at(&tab->term, view_pos(v, g, col, row), &v->link_a, &v->link_b, url, sizeof(url)) != 0;
     ReleaseSRWLockShared(&tab->lock);
+    v->link_hover = v->link_hover && url_web_safe(url);
     if (!v->link_hover) return false;
     ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
     // The exact URL a click opens: cells drawn in their background colour (or covered by the underline's own
@@ -729,9 +732,7 @@ static bool handle_link(Tab* tab, const Grid& g, const Metrics& m, bool hovered)
     }
     if (!ImGui::IsMouseClicked(ImGuiMouseButton_Left)) return false;
     if (!app_last_input_trusted()) return true;     // another process clicking through us opens nothing
-    wchar_t w[TERM_URL_MAX + 1];
-    if (wide_from_utf8(w, TERM_URL_MAX + 1, url))
-        ShellExecuteW((HWND)app_hwnd(), L"open", w, nullptr, nullptr, SW_SHOWNORMAL);
+    shell_open(url);
     return true;
 }
 
