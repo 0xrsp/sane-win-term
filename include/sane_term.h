@@ -19,7 +19,7 @@
 //
 // Everything is UI-thread only unless noted. Strings are UTF-8 (paths UTF-16 where Win32 takes them).
 //
-// Building: import `sane_term.sb` (`import <path>/sane_term.sb base <path>`) in your simpbuild manifest and
+// Building: import `sane_term.sb` (`import <path>/sane_term.sb`) in your simpbuild manifest and
 // `use sane_term`. It uses the host's `imgui` target (same Dear ImGui version, with IMGUI_USE_WCHAR32) and libzcomms
 // targets, and the same compiler setup as the host (clang-cl, static CRT, no exceptions / RTTI). Only this header is
 // public: the sources live in namespace `sane` with private include paths, so the host's own core/, term/, pty/,

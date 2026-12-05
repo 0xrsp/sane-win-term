@@ -497,7 +497,7 @@ same-user code trying to borrow elevation through the GUI.
 ## 13. Embedding (library)
 
 The terminal is also a static library for other Dear ImGui applications on Win32 (first user: multi-acc-ade, as a
-git submodule). The host imports `sane_term.sb` (`import <path>/sane_term.sb base <path>`) and links `sane_term`;
+git submodule). The host imports `sane_term.sb` (`import <path>/sane_term.sb`) and links `sane_term`;
 `include/sane_term.h` is the whole contract (its header comment shows the call sequence). sane-term.exe makes the same
 calls (decision 14).
 

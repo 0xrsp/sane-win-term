@@ -13,13 +13,13 @@ lib imgui
     use sane_flags
 
 # libzcomms (git submodule): zc_ui builds against our imgui.
-import sb/libzcomms.sb base third_party/libzcomms
+import third_party/libzcomms/libzcomms_ui.sb
 
 # Embeddable terminal library + standalone elevated broker.
-import sane_term.sb base .
+import sane_term.sb
 
 # libextupdate (git submodule): standalone sane-term.exe only (embedding hosts handle their own updates).
-import sb/libextupdate.sb base third_party/libextupdate
+import third_party/libextupdate/libextupdate.sb
 
 # sane-term.exe: the standalone host. GUI- and updater-only DLLs load on first use (delay-loaded).
 exe sane-term windows
@@ -28,6 +28,7 @@ exe sane-term windows
     syslibs d3d11 dxgi dwmapi windowscodecs delayimp
     ldflags /MANIFEST:NO /DELAYLOAD:d3d11.dll /DELAYLOAD:dwmapi.dll /DELAYLOAD:d3dcompiler_47.dll /DELAYLOAD:winhttp.dll /DELAYLOAD:version.dll
     rcdeps src/app/app.manifest src/app/sane-term.ico third_party/inter/Inter-Regular.ttf src/version.h
+    after sane-term-broker
 
 # Tests (console runner; links the core only). The broker tests start both exes with --pty-broker (non-elevated).
 exe sane-term-tests
