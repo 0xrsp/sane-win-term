@@ -7,7 +7,19 @@
 
 namespace sane {
 
-enum SettingsPage : u8 { SETTINGS_GENERAL, SETTINGS_STARTUP, SETTINGS_BOOKMARKS, SETTINGS_PROFILES, SETTINGS_APPEARANCE };
+enum SettingsPage : u8 {
+    SETTINGS_GENERAL, SETTINGS_STARTUP, SETTINGS_BOOKMARKS, SETTINGS_PROFILES, SETTINGS_APPEARANCE, SETTINGS_ABOUT
+};
+
+// Standalone app updater UI hook (sane-term.exe only, app/update_ui.cpp). Null in embedded hosts.
+struct UpdateHook {
+    void (*check_now)();                 // manual "Check for updates" (opens status / update modal)
+    void (*draw_settings)(f32 label_w);  // draws the Updates section on Settings -> About
+    const char* (*menu_label)();         // label for the "+" dropdown ("Check for updates…", etc.)
+};
+
+void settings_set_update_hook(const UpdateHook* hook);
+const UpdateHook* settings_update_hook();
 
 void settings_ui_open(u8 page);     // SettingsPage
 bool settings_ui_is_open();

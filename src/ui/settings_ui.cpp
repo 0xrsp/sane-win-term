@@ -8,7 +8,9 @@
 #include "ui/theme.h"
 #include "ui/ui_draw.h"
 #include "config/config.h"
+#include "version.h"
 #include "zc/pathsafe.h"
+#include "zc/shellopen.h"
 #include "zc/str.h"
 #include "zc/timer.h"
 #include "imgui.h"
@@ -45,7 +47,7 @@ struct StartupBackup {
     u32 count;
 };
 
-const char* const PAGE_NAMES[] = { "General", "Startup", "Bookmarks", "Profiles", "Appearance" };
+const char* const PAGE_NAMES[] = { "General", "Startup", "Bookmarks", "Profiles", "Appearance", "About" };
 
 // Interface zoom presets (Appearance), in percent.
 const i32 UI_ZOOMS[] = { 75, 90, 100, 110, 125, 150, 175, 200 };
@@ -84,8 +86,12 @@ static char s_startup_status[160];
 static StartupBackup s_startup_backup;
 static ImVec2 s_win_pos, s_win_size;    // the window's rect and the UI scale it was drawn at (0 = never drawn)
 static f32 s_win_scale;
+static const UpdateHook* s_update_hook;
 
-static_assert(ARRAY_COUNT(PAGE_NAMES) == SETTINGS_APPEARANCE + 1, "one name per SettingsPage");
+static_assert(ARRAY_COUNT(PAGE_NAMES) == SETTINGS_ABOUT + 1, "one name per SettingsPage");
+
+void settings_set_update_hook(const UpdateHook* hook) { s_update_hook = hook; }
+const UpdateHook* settings_update_hook() { return s_update_hook; }
 
 // ---- small helpers ---------------------------------------------------------------------------------------------
 
@@ -941,10 +947,30 @@ static void draw_appearance() {
               "terminal too.");
 }
 
+// ---- About -----------------------------------------------------------------------------------------------------
+
+static void draw_about() {
+    const f32 label_w = label_width();
+    ui_section("Application");
+    row_label("Name", label_w);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("sane-term");
+
+    row_label("Version", label_w);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(ST_VERSION_STR);
+
+    row_label("Repository", label_w);
+    if (ImGui::Button("github.com/0xrsp/sane-win-term")) shell_open("https://github.com/0xrsp/sane-win-term");
+    theme_help("Open the project page in your browser.");
+
+    if (app_standalone() && s_update_hook && s_update_hook->draw_settings) s_update_hook->draw_settings(label_w);
+}
+
 // ---- window ----------------------------------------------------------------------------------------------------
 
 void settings_ui_open(u8 page) {
-    if (page <= SETTINGS_APPEARANCE) s_page = page;
+    if (page <= SETTINGS_ABOUT) s_page = page;
     s_open = true;
     s_focus_next = true;
     s_bookmark_status[0] = 0;
@@ -1026,6 +1052,7 @@ void settings_ui_draw() {
             case SETTINGS_BOOKMARKS: draw_bookmarks(); break;
             case SETTINGS_PROFILES: draw_profiles(); break;
             case SETTINGS_APPEARANCE: draw_appearance(); break;
+            case SETTINGS_ABOUT: draw_about(); break;
             default: break;
             }
             ImGui::PopItemWidth();

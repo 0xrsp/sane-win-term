@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.29)
-project(sane-win-term LANGUAGES C CXX RC)
+project(sane-win-term VERSION 0.2.0 LANGUAGES C CXX RC)
 
 if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang" OR NOT CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
     message(FATAL_ERROR "Build with clang-cl (see CMakePresets.json)")
@@ -86,7 +86,8 @@ target_link_libraries(sane_term PUBLIC comdlg32 shell32 ole32)
 add_executable(sane-term-broker WIN32 ${ST_DIR}/src/broker/main_broker.cpp ${ST_DIR}/src/broker/broker.rc)
 target_link_libraries(sane-term-broker PRIVATE sane_core sane_flags sane_warnings sane_exe_flags)
 target_link_options(sane-term-broker PRIVATE /MANIFEST:NO)
-set_source_files_properties(${ST_DIR}/src/broker/broker.rc PROPERTIES OBJECT_DEPENDS "${ST_DIR}/src/app/app.manifest")
+set_source_files_properties(${ST_DIR}/src/broker/broker.rc PROPERTIES OBJECT_DEPENDS
+    "${ST_DIR}/src/app/app.manifest;${ST_DIR}/src/version.h")
 if(NOT PROJECT_IS_TOP_LEVEL)
     set_target_properties(sane-term-broker PROPERTIES EXCLUDE_FROM_ALL ON)
 endif()
@@ -98,19 +99,24 @@ foreach(f ${ST_EXTRA_CMAKE})
 endforeach()
 
 if(SANE_TERM_BUILD_APP)
+    # Self-updater (standalone GUI only: never linked into sane_core / sane_term; embedded hosts handle their own
+    # updates and do not initialize third_party/libextupdate). Reuses zc_core from libzcomms added above.
+    add_subdirectory(${ST_DIR}/third_party/libextupdate ${CMAKE_CURRENT_BINARY_DIR}/libextupdate EXCLUDE_FROM_ALL)
+
     # .rc files aren't dependency-scanned: rebuild when the embedded files change.
     set_source_files_properties(${ST_DIR}/src/app/gui.rc PROPERTIES OBJECT_DEPENDS
-        "${ST_DIR}/src/app/app.manifest;${ST_DIR}/src/app/sane-term.ico;${ST_DIR}/third_party/inter/Inter-Regular.ttf")
+        "${ST_DIR}/src/app/app.manifest;${ST_DIR}/src/app/sane-term.ico;${ST_DIR}/third_party/inter/Inter-Regular.ttf;${ST_DIR}/src/version.h")
 
     # sane-term.exe: the standalone host, every src/app/*.cpp.
     file(GLOB ST_GUI_SRC CONFIGURE_DEPENDS ${ST_DIR}/src/app/*.cpp)
     add_executable(sane-term WIN32 ${ST_GUI_SRC} ${ST_DIR}/src/app/gui.rc)
-    target_link_libraries(sane-term PRIVATE sane_term sane_flags sane_warnings sane_exe_flags
+    target_link_libraries(sane-term PRIVATE sane_term extupdate sane_flags sane_warnings sane_exe_flags
         d3d11 dxgi dwmapi windowscodecs)
     target_link_options(sane-term PRIVATE /MANIFEST:NO)
-    # GUI-only DLLs load on first use, after wWinMain restricted the DLL search (zc/harden.h): the --pty-broker mode
-    # never loads them.
-    target_link_options(sane-term PRIVATE /DELAYLOAD:d3d11.dll /DELAYLOAD:dwmapi.dll /DELAYLOAD:d3dcompiler_47.dll)
+    # GUI- and updater-only DLLs load on first use, after wWinMain restricted the DLL search (zc/harden.h): the
+    # --pty-broker mode never loads them.
+    target_link_options(sane-term PRIVATE /DELAYLOAD:d3d11.dll /DELAYLOAD:dwmapi.dll /DELAYLOAD:d3dcompiler_47.dll
+        /DELAYLOAD:winhttp.dll /DELAYLOAD:version.dll)
     target_link_libraries(sane-term PRIVATE delayimp)
 endif()
 

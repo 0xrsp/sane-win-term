@@ -151,6 +151,12 @@ void newtab_menu_items() {
     if (ui_item("New tab\xE2\x80\xA6", false, hotkey_name(ACMD_NEW_TAB_DIALOG, keys, sizeof(keys)))) newtab_dialog_open();
     if (ui_item("Settings\xE2\x80\xA6", false, hotkey_name(ACMD_SETTINGS, keys, sizeof(keys)))) settings_ui_open(SETTINGS_GENERAL);
     if (ui_item("Manage bookmarks\xE2\x80\xA6")) settings_ui_open(SETTINGS_BOOKMARKS);
+    if (app_standalone()) {
+        if (const UpdateHook* up = settings_update_hook(); up && up->check_now) {
+            const char* label = up->menu_label ? up->menu_label() : "Check for updates\xE2\x80\xA6";
+            if (ui_item(label)) up->check_now();
+        }
+    }
 }
 
 // ---- dialog --------------------------------------------------------------------------------------------

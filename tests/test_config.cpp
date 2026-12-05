@@ -28,6 +28,7 @@ TEST(test_config_defaults, "config: defaults") {
     CHECK(c.scrollback == 10000);
     CHECK(!c.copy_on_select);
     CHECK(c.close_on_exit == CLOSE_CLEAN);
+    CHECK(c.check_for_updates && c.skip_update_tag[0] == 0);
     CHECK(c.bookmark_count == 0 && c.custom_count == 0 && c.startup_count == 0 && !c.has_placement);
 }
 
@@ -79,6 +80,8 @@ static void fill_config(Config* c) {
     c->scrollback = 2500;
     c->copy_on_select = true;
     c->close_on_exit = CLOSE_NEVER;
+    c->check_for_updates = false;
+    str_copy(c->skip_update_tag, sizeof(c->skip_update_tag), "v0.3.0");
     c->has_placement = true;
     c->win_x = -8;
     c->win_y = 20;
@@ -128,6 +131,7 @@ TEST(test_config_round_trip, "config: write -> parse round trip") {
     CHECK(config_write(&a, &text));
     CHECK(strstr(text.data, "[General]\r\nDefaultProfile=cmd\r\n") == text.data);
     CHECK(!strstr(text.data, "Window="));
+    CHECK(!strstr(text.data, "SkipUpdateTag="));
     CHECK(!strstr(text.data, "[StartupTab]"));
     parse_str(&b, text.data);
     CHECK(configs_equal(&a, &b));
@@ -151,6 +155,7 @@ TEST(test_config_invalid, "config: invalid values keep the old value") {
               "Theme=   ; nothing\n"
               "CopyOnSelect=2\n"
               "CloseOnExit=sometimes\n"
+              "CheckForUpdates=maybe\n"
               "Window=1,2,3\n"
               "Window=1,2,0,5\n"
               "Window=a,b,c,d\n"

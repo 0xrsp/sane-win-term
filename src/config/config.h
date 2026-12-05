@@ -59,6 +59,10 @@ struct Config {
     bool warn_paste;                    // confirm multi-line / large pastes (ini WarnPaste, default on)
     u8 close_on_exit;                   // CloseOnExit
 
+    // Updates (standalone sane-term.exe only)
+    bool check_for_updates;             // check GitHub releases on startup (ini CheckForUpdates, default on)
+    char skip_update_tag[64];           // release tag the user chose to skip (ini SkipUpdateTag)
+
     // Main window placement (workspace coordinates)
     bool has_placement;
     i32 win_x, win_y, win_w, win_h;
