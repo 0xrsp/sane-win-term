@@ -32,6 +32,9 @@ static bool s_frame_taint;      // the current frame may act on such input
 
 static bool s_term_keys;            // the keyboard goes to the active terminal (computed at the end of each frame)
 static wchar_t s_high_surrogate;
+static bool s_host_chars;           // the last key press went to the host (Host.host_key): so do its characters
+
+static_assert((u32)KMOD_SHIFT == HOST_SHIFT && (u32)KMOD_ALT == HOST_ALT && (u32)KMOD_CTRL == HOST_CTRL, "sane_term.h HostKeyMod");
 static ImGuiWindow* s_panel_window; // root window the panel was drawn into this frame (null: not drawn)
 
 static bool is_char_msg(UINT m) { return m == WM_CHAR || m == WM_SYSCHAR || m == WM_DEADCHAR || m == WM_SYSDEADCHAR; }
@@ -95,7 +98,12 @@ static bool route_key_inner(const MSG& msg) {
             const u32 vk = (u32)msg.wParam;
             if (is_modifier_vk(vk)) return false;       // ImGui tracks modifiers (Shift+wheel, Alt+drag)
             const u8 mods = key_mods();
+            s_host_chars = false;
             if (mods == KMOD_ALT && (vk == VK_F4 || vk == VK_SPACE)) return false;     // close / window menu
+            if (app_host_key(vk, mods)) {
+                s_host_chars = true;    // e.g. the ^J of the host's Ctrl+J must not reach the shell either
+                return false;
+            }
             if (hotkeys_handle(vk, mods)) return true;
             Tab* t = tabs_active();
             if (!t) return false;
@@ -111,6 +119,7 @@ static bool route_key_inner(const MSG& msg) {
         }
         case WM_CHAR:
         case WM_SYSCHAR: {
+            if (s_host_chars) return false;
             const wchar_t c = (wchar_t)msg.wParam;
             const u8 mods = key_mods();
             if (msg.message == WM_SYSCHAR && c == L' ' && mods == KMOD_ALT) return false;   // Alt+Space: window menu
@@ -130,7 +139,7 @@ static bool route_key_inner(const MSG& msg) {
         }
         case WM_DEADCHAR:
         case WM_SYSDEADCHAR:
-            return true;
+            return !s_host_chars;
     }
     return false;
 }
@@ -138,7 +147,10 @@ static bool route_key_inner(const MSG& msg) {
 // Keyboard messages while the terminal has focus: app hotkeys first, then the terminal; never ImGui. Returns true
 // when the message was consumed (the caller then skips TranslateMessage / DispatchMessage, so no duplicate WM_CHAR).
 static bool route_key_message(const MSG& msg) {
-    if (msg.hwnd != (HWND)app_hwnd() || !s_term_keys) return false;
+    if (msg.hwnd != (HWND)app_hwnd() || !s_term_keys) {
+        if (msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN) s_host_chars = false;
+        return false;
+    }
     const bool in = s_in_input, trusted = s_input_trusted;
     s_in_input = true;
     s_input_trusted = message_trusted(msg.message);
@@ -201,7 +213,10 @@ intptr_t wnd_proc(void* hwnd, uint32_t msg, uintptr_t wp, intptr_t lp, WndProc i
     return r;
 }
 
-void focus_lost() { s_high_surrogate = 0; }
+void focus_lost() {
+    s_high_surrogate = 0;
+    s_host_chars = false;
+}
 bool has_keyboard() { return s_term_keys; }
 
 // ---- frame -----------------------------------------------------------------------------------------------

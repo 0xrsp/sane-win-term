@@ -32,6 +32,9 @@ namespace sane {
 
 // ---- set-up ------------------------------------------------------------------------------------------------
 
+// Modifier bits of a key (Host.host_key). AltGr (LeftCtrl + RightAlt) types text: neither Ctrl nor Alt.
+enum HostKeyMod : uint32_t { HOST_SHIFT = 1, HOST_ALT = 2, HOST_CTRL = 4 };
+
 struct Host {
     void* hwnd;                             // HWND drawn into: clipboard owner, dialog parent, key routing (or
                                             // later through set_window)
@@ -42,6 +45,9 @@ struct Host {
     bool (*window_active)();                // the window is the foreground window (cursor, dimmed strip)
     // Optional:
     void (*tabs_empty)();                   // the last tab was closed (sane-term.exe quits)
+    // The host's own shortcuts while the terminal has the keyboard: true = this key press (Win32 virtual key,
+    // HostKeyMod bits) and the characters it makes go to ImGui as usual, not to our hotkeys or the shell.
+    bool (*host_key)(uint32_t vk, uint32_t mods);
     const wchar_t* ini_path;                // settings file; null = sane-term's (portable ini, else %APPDATA%)
     bool ini_none;                          // defaults, never saved
     bool standalone;                        // sane-term.exe: the library owns the ImGui style (theme, zoom)
@@ -106,6 +112,17 @@ uint32_t active_tab();
 bool active_title(char* out, uint32_t cap);
 void open_settings();
 void zoom_font(int steps);                  // terminal font ±1 pt (0 = reset), like Ctrl+= / Ctrl+- / Ctrl+wheel
+
+// ---- scripting (the host's dev runs: demos, screenshots) ---------------------------------------------------
+
+// Writes `text` to the tab's program as raw input (as if typed, no bracketed paste). False when the tab is gone,
+// isn't running, or is an admin tab (never scripted).
+bool send_input(uint32_t tab, const char* text, uint32_t len);
+// The tab's program has written something (e.g. its prompt is up).
+bool tab_has_output(uint32_t tab);
+// Selects the whole buffer, or cells of the visible screen from (row0, col0) to (row1, col1).
+void select_all(uint32_t tab);
+void select_cells(uint32_t tab, uint32_t row0, uint32_t col0, uint32_t row1, uint32_t col1);
 
 // ---- per iteration / frame ---------------------------------------------------------------------------------
 

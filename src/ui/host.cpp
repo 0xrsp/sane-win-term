@@ -74,6 +74,8 @@ void app_tabs_empty() {
     if (s_host.tabs_empty) s_host.tabs_empty();
 }
 
+bool app_host_key(u32 vk, u8 mods) { return s_host.host_key && s_host.host_key(vk, mods); }
+
 // ---- set-up / settings file ----------------------------------------------------------------------------
 
 bool init(const Host* host) {
@@ -271,5 +273,38 @@ bool active_title(char* out, u32 cap) {
 
 void open_settings() { settings_ui_open(SETTINGS_GENERAL); }
 void zoom_font(int steps) { app_zoom(steps); }
+
+// ---- scripting -----------------------------------------------------------------------------------------
+
+bool send_input(u32 tab, const char* text, u32 len) {
+    Tab* t = tabs_find(tab);
+    if (!t || t->admin || !tab_is_live(t) || !text) return false;
+    return pty_write(t->pty, text, len);
+}
+
+bool tab_has_output(u32 tab) {
+    const Tab* t = tabs_find(tab);
+    return t && t->had_output.load();
+}
+
+void select_all(u32 tab) {
+    if (Tab* t = tabs_find(tab)) {
+        term_view_select_all(t);
+        app_wake();
+    }
+}
+
+void select_cells(u32 tab, u32 row0, u32 col0, u32 row1, u32 col1) {
+    Tab* t = tabs_find(tab);
+    if (!t) return;
+    AcquireSRWLockShared(&t->lock);
+    const u64 top = term_first_abs(&t->term) + term_line_count(&t->term) - t->term.rows;
+    ReleaseSRWLockShared(&t->lock);
+    t->view.sel_a = { top + row0, col0 };
+    t->view.sel_b = { top + row1, col1 };
+    t->view.sel_block = false;
+    t->view.has_sel = true;
+    app_wake();
+}
 
 }  // namespace sane

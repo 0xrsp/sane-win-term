@@ -35,6 +35,8 @@ void app_pick_folder(const char* title, const char* initial, void (*done)(void* 
 
 // The last tab was closed (sane-term.exe quits).
 void app_tabs_empty();
+// The host keeps this key press (its own shortcut, sane_term.h: Host.host_key): it goes to ImGui, not the terminal.
+bool app_host_key(u32 vk, u8 mods);
 
 // UI thread: true when the keyboard / mouse message being handled (or that triggered the current UI action) came
 // from real input — false when another process posted it (PostMessage / SendMessage) or injected it (SendInput),

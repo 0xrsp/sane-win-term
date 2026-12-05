@@ -409,6 +409,11 @@ Dir=K:\source                   ; empty = DefaultDir
     paste limit, ...) except where its hardening differs on bad input: path conversions that don't fit fail instead of
     truncating, error text for codes Windows has no message for reads `error 0x...`, the folder picker never changes
     the working directory.
+17. Embedding in multi-acc-ade (EMBEDDING.md): its own `sane-term.ini` in the ADE's data folder (`ini_none` with its
+    `--ini none`); `dispatch_message` runs for every message of its loop; the ADE's own shortcuts win over our
+    hotkeys through `Host.host_key` (it keeps only the keys it binds: Ctrl+, Ctrl+J, Ctrl+`); admin tabs through
+    `sane-term-broker.exe` shipped next to Overseer.exe (no ADE / CEF code runs elevated); our floating settings
+    window for now. Both repositories keep `third_party/libzcomms` on the same commit.
 
 ## 11. Implementation notes (Phase 1 interpretations)
 
@@ -494,7 +499,9 @@ the whole contract (its header comment shows the call sequence). sane-term.exe m
   with `IMGUI_USE_WCHAR32`: one ImGui, one context), else the vendored copy. The CRT must match (static).
 - **Host → library** (`Host`): the HWND (clipboard, folder picker parent, key routing; `set_window` when created
   after `init`), wake-ups from any thread and timed redraws, the DPI, whether the window is active; optionally a
-  callback for "last tab closed" and the settings file (`ini_path`, default sane-term's own; `ini_none`).
+  callback for "last tab closed", the settings file (`ini_path`, default sane-term's own; `ini_none`) and the keys
+  the host keeps (`host_key`: its own shortcuts; that key press and its characters go to ImGui, not to our hotkeys or
+  the shell).
 - **Per message / iteration / frame**: `wnd_proc` wraps the host's window procedure (input trust, §12);
   `dispatch_message` replaces TranslateMessage + DispatchMessageW (key routing: hotkeys, then the shell, never ImGui,
   while the terminal has the keyboard); `tick` every iteration (ended tabs, settings save; `tick_due_in` for the
@@ -514,7 +521,8 @@ the whole contract (its header comment shows the call sequence). sane-term.exe m
 - **Tabs from the host**: `open_start_tabs`, `open_profile`, and command tabs (`open_command`: command line, env,
   title, start folder, close-on-exit; never elevated — tool sign-ins); `activate_tab`, `close_tab`, `active_title`,
   `open_settings`, `zoom_font`. Admin tabs opened through the API wait for Enter in the tab before the UAC prompt
-  (BRK-2), like start-up tabs.
+  (BRK-2), like start-up tabs. For the host's dev runs: `send_input` (raw input, never into admin tabs),
+  `tab_has_output`, `select_all` / `select_cells`.
 - **Admin tabs**: `set_broker_exe` points the elevation at `sane-term-broker.exe` (target built when the host
   depends on it; ship it next to the host's exe). An exe that serves as the broker must hand `--pty-broker` command
   lines to `broker_main` first thing (`is_broker_command_line`), after hardening itself.
