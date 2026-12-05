@@ -1,5 +1,6 @@
 // Shell profiles (DESIGN.md §6): the built-ins present on this machine, then the config's custom profiles.
 #include "shell/profiles.h"
+#include "zc/pathsafe.h"
 #include "zc/str.h"
 #include <string.h>
 
@@ -106,7 +107,7 @@ static bool prefix_is_file(const char* s, u32 n) {
     if (n + 5 > sizeof(p)) return false;
     memcpy(p, s, n);
     p[n] = 0;
-    if (!path_is_absolute(p) || path_is_network(p)) return false;
+    if (!path_is_absolute(p) || path_may_be_remote(p)) return false;
     if (path_is_file(p)) return true;
     const char* dot = strrchr(p, '.');
     const char* slash = strrchr(p, '\\');
