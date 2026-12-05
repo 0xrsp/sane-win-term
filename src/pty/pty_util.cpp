@@ -1,19 +1,14 @@
 // Small Win32 helpers for the pty files: error text, overlapped pipe I/O with abort handles, thread start / join.
 #include "pty/pty_internal.h"
+#include "zc/err.h"
 #include "zc/str.h"
-#include <stdio.h>
 
 namespace sane {
 
 void win_error_text(const char* prefix, u32 code, char* out, u32 cap) {
-    wchar_t msg[512];
-    DWORD n = FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr, code, 0, msg,
-                             ARRAY_COUNT(msg), nullptr);
-    while (n > 0 && (msg[n - 1] == L'\r' || msg[n - 1] == L'\n' || msg[n - 1] == L' ' || msg[n - 1] == L'.')) --n;
-    msg[n] = 0;
+    if (!cap) return;
     char text[1024];
-    if (n) utf8_from_wide_trunc(text, sizeof(text), msg);
-    else snprintf(text, sizeof(text), "error %lu", (unsigned long)code);
+    win32_error_text(code, text, sizeof(text));
     out[0] = 0;
     if (prefix && *prefix) {
         str_copy(out, cap, prefix);

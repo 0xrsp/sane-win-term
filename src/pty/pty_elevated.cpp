@@ -10,6 +10,7 @@
 // call pty_write; pty_close removes the session from the table, then takes cb_lock to wait out a running callback.
 #include "pty/pty_internal.h"
 #include "pty/proto.h"
+#include "zc/rand.h"
 #include "zc/str.h"
 #include <objbase.h>
 #include <sddl.h>
@@ -20,7 +21,6 @@
 
 namespace sane {
 
-extern "C" BOOLEAN NTAPI SystemFunction036(PVOID buffer, ULONG length);     // RtlGenRandom (advapi32)
 
 namespace {
 enum SessionState {
@@ -414,7 +414,7 @@ static HANDLE create_pipe(const wchar_t* name, char* err, u32 cap) {
 // Creates the pipe, launches the broker (UAC prompt, or a plain process in test mode) and waits for it.
 static bool launch_broker(HANDLE* out_pipe, HANDLE* out_process, char* err, u32 cap) {
     u8 rnd[16];
-    if (!SystemFunction036(rnd, sizeof(rnd))) {
+    if (!rand_bytes(rnd, sizeof(rnd))) {
         str_copy(err, cap, "Could not start the elevated helper: no random numbers");
         return false;
     }
