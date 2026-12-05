@@ -140,6 +140,7 @@ static void draw_settings_updates(f32 label_w) {
         ImGui::SameLine();
         if (ImGui::Button("Clear##skip_update")) {
             g_config.skip_update_tag[0] = 0;
+            extup_set_skip_tag(nullptr);
             app_config_changed();
         }
     }
@@ -184,7 +185,8 @@ static void draw_settings_updates(f32 label_w) {
         if (st.state == EXTUP_UP_TO_DATE && s_up.manual_check) {
             ImGui::SameLine();
             ImGui::AlignTextToFramePadding();
-            ImGui::TextColored(g_pal.ok, "Up to date (v" ST_VERSION_STR ")");
+            if (st.skipped) ImGui::TextColored(g_pal.text_dim, "Skipped %s", st.tag);
+            else ImGui::TextColored(g_pal.ok, "Up to date (v" ST_VERSION_STR ")");
         } else if (st.state == EXTUP_ERROR && s_up.was_cancelled) {
             ImGui::SameLine();
             ImGui::AlignTextToFramePadding();
@@ -306,6 +308,7 @@ static void draw_available(const ExtupStatus& st, f32 width, f32 fs, bool* close
     const f32 bw = floorf(fs * 6.5f);
     if (ImGui::Button("Skip version")) {
         str_copy(g_config.skip_update_tag, sizeof(g_config.skip_update_tag), st.tag);
+        extup_set_skip_tag(st.tag);
         app_config_changed();
         *close = true;
     }
