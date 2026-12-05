@@ -1,8 +1,8 @@
 // Live ConPTY sessions: local cmd.exe children and the broker started without UAC (pty_test_broker_without_uac).
 // Every wait is bounded so a broken session fails the test instead of hanging the runner.
 #include "pty/pty.h"
-#include "core/str.h"
-#include "core/vec.h"
+#include "zc/str.h"
+#include "zc/vec.h"
 #include "test.h"
 #include <windows.h>
 #include <tlhelp32.h>
@@ -171,7 +171,7 @@ TEST(test_pty_cwd, "pty: start directory + pty_query_cwd") {
     test_temp_path(L"cwd \u00e9t\u00e9", dirw, MAX_PATH);
     CreateDirectoryW(dirw, nullptr);
     char dir[MAX_PATH * 3];
-    utf8_from_wide(dir, sizeof(dir), dirw);
+    utf8_from_wide_trunc(dir, sizeof(dir), dirw);
     Capture c;
     cap_init(&c);
     Pty* p = spawn(&c, "cmd.exe /q /k", dir);
@@ -180,7 +180,7 @@ TEST(test_pty_cwd, "pty: start directory + pty_query_cwd") {
     char got[1024] = "";
     CHECKF(pty_query_cwd(p, got, sizeof(got)), "pty_query_cwd failed");
     wchar_t gotw[1024];
-    wide_from_utf8(gotw, 1024, got);
+    wide_from_utf8_trunc(gotw, 1024, got);
     CHECKF(CompareStringOrdinal(gotw, -1, dirw, -1, TRUE) == CSTR_EQUAL, "cwd '%s' != '%s'", got, dir);
     char tiny[4];
     CHECK(!pty_query_cwd(p, tiny, sizeof(tiny)));
@@ -650,7 +650,7 @@ TEST(test_pty_broker_reap, "pty: broker frees sessions whose child exited") {
 static void user_profile(char* out, u32 cap) {
     wchar_t w[MAX_PATH] = L"";
     GetEnvironmentVariableW(L"USERPROFILE", w, MAX_PATH);
-    utf8_from_wide(out, cap, w);
+    utf8_from_wide_trunc(out, cap, w);
 }
 
 TEST(test_pty_default_dir, "pty: no start directory -> %USERPROFILE%, not this process's directory") {
@@ -695,7 +695,7 @@ TEST(test_pty_cwd_program, "pty: a program in the current directory is not run b
     if (p) close_checked(p, &c);
     // The same program by its absolute path runs.
     char exe8[MAX_PATH * 3], cmdline[MAX_PATH * 3 + 64];
-    utf8_from_wide(exe8, sizeof(exe8), exe);
+    utf8_from_wide_trunc(exe8, sizeof(exe8), exe);
     snprintf(cmdline, sizeof(cmdline), "\"%s\" /c echo planted-ran", exe8);
     Capture d;
     cap_init(&d);
@@ -742,7 +742,7 @@ TEST(test_pty_broker_env, "pty: admin sessions: hardened environment, profile di
     wcscat_s(cmd_exe, L"\\cmd.exe");
     CHECK(CopyFileW(cmd_exe, exe, FALSE));
     char exe8[MAX_PATH * 3], cmdline[MAX_PATH * 3 + 64];
-    utf8_from_wide(exe8, sizeof(exe8), exe);
+    utf8_from_wide_trunc(exe8, sizeof(exe8), exe);
     snprintf(cmdline, sizeof(cmdline), "%s /c echo spaced-ran", exe8);
     Capture b;
     cap_init(&b);

@@ -22,40 +22,47 @@ sane-term.exe is a host of that library like any other (DESIGN.md §13). Archite
   class hierarchies.
 - Light C++ only: `std::atomic`, `constexpr`, `enum class` / plain enums, default member initializers, occasional
   small templates / lambdas where they clearly simplify. Fixed-width types (`u8`..`u64`, `i32`, `f32`) from
-  `core/types.h`.
+  `zc/types.h`.
 - Avoid: inheritance / virtuals, exceptions (`/EHs-c-`), RTTI, iostreams, smart pointers, STL containers, hidden
-  allocations. Use `Vec<T>` (`core/vec.h`), fixed arrays, `malloc` / `VirtualAlloc` with explicit ownership.
-- Strings: UTF-8 `char` inside the program, UTF-16 only at Win32 calls (`core/str.h` converts). Fixed-size buffers
-  are always bounds-checked (`strncpy_s(..., _TRUNCATE)` style), never overflow.
+  allocations. Use `Vec<T>` (`zc/vec.h`), fixed arrays, `malloc` / `VirtualAlloc` with explicit ownership.
+- Strings: UTF-8 `char` inside the program, UTF-16 only at Win32 calls (`zc/str.h` converts: `utf8_from_wide` /
+  `wide_from_utf8` fail when the string doesn't fit — use them for paths; the `_trunc` variants are for display
+  text). Fixed-size buffers are always bounds-checked (`strncpy_s(..., _TRUNCATE)` style), never overflow.
+- Shared code comes from libzcomms (`third_party/libzcomms`, git submodule; `#include "zc/<name>.h"`): core types,
+  strings, timer, ini, file I/O, path checks, app folders, file trust, process hardening, error text, random, the
+  window / D3D11 / placement / fonts / clipboard / dialog pieces of the GUI, the test runner. Use it instead of
+  writing another copy; code that is general but missing there belongs in libzcomms, not here. The terminal (`src/term`,
+  `src/pty`, `src/shell`, box glyphs) is ours. Never edit the submodule from this repo.
 - Everything coming from a child process (VT output, broker frames) is untrusted: bounded parameters, bounded
   strings, malformed input degrades, never crashes or hangs.
 - `src/term` stays pure (no `<windows.h>`): it is unit-tested with byte strings.
-- No central lists to edit: CMake picks up sources by glob (`src/{core,term,pty,shell,config}/*.cpp` join
+- No central lists to edit: CMake picks up sources by glob (`src/{term,pty,shell,config}/*.cpp` join
   `sane_core`, `src/ui/*.cpp` the library `sane_term`, `src/app/*.cpp` sane-term.exe, `src/broker` the standalone
   broker exe, `tests/*.cpp` the test runner, extra build pieces in `cmake/*.cmake`); tests self-register with
-  `TEST(fn, "label")` (`tests/test.h`).
+  `TEST(fn, "label")` (`tests/test.h`, over libzcomms' `zc/test.h`).
 - It is linked into other programs: all code lives in `namespace sane` (new files too: open it after the includes),
   `src/` stays a private include path, only `include/sane_term.h` is public. Nothing in `src/ui` may assume it owns
   the window, the ImGui style or the process (that's `src/app`); host services go through `ui/host.h`. The library
   must keep building as a subproject (`add_subdirectory`) next to a host's own `imgui` target.
 - ODR: types local to one `.cpp` go in an anonymous namespace; header types are unique project-wide.
-- Use Win32 APIs directly. No dependencies beyond Dear ImGui, Inter (vendored) and the Windows SDK without
-  discussing first. Vendored code in `third_party/` is never edited by hand (update procedure in
+- Use Win32 APIs directly. No dependencies beyond Dear ImGui, Inter (vendored), libzcomms (submodule) and the Windows
+  SDK without discussing first. Vendored code in `third_party/` is never edited by hand (update procedure in
   `third_party/README.md`).
 - Code should be clean and readable: short files per area, clear names, comments only where intent isn't obvious.
 
 ## Build
 
+- Clone with `--recursive` (or `git submodule update --init`: libzcomms).
 - CMake + Ninja + clang-cl + lld, no vcvars needed: `cmake --preset release` then
   `cmake --build --preset release -- -j 6` (or `debug`). Keep both presets warning-free.
-- Tests: `build/release/sane-term-tests.exe [filter] [-v]`. Must pass before committing finished work. Tests that
+- Tests: `build/release/sane-term-tests.exe [filter...] [-v] [-l] [-k]`. Must pass before committing finished work. Tests that
   start processes use only non-elevated ones (never trigger a UAC prompt from a test or script).
 - GUI: `build/release/sane-term.exe` (+ `sane-term-broker.exe`: the elevated helper for embedding hosts). Dev
   flags (DESIGN.md §9): `--type "<text>"`, `--shot <png> --after <ms>`, `--exit-after <ms>`, `--open <what>`,
   `--tabs N`, `--fake-admin N`, `--look-active` work only with `SANE_TERM_DEV=1` in the environment (PowerShell:
   `$env:SANE_TERM_DEV=1`); without it they are ignored. User flags: `--ini none|<file>`, `--profile <id>
   [--admin] [--dir <path>]`, `--maximized`, `--theme`. Always pass `--ini none` (or a scratch file) in scripted runs
-  so the user's settings are never touched. `--type` never types into an admin tab. The process denies same-user debuggers / `Stop-Process` without `-Force` (hardening.cpp): to
+  so the user's settings are never touched. `--type` never types into an admin tab. The process denies same-user debuggers / `Stop-Process` without `-Force` (zc/harden.h): to
   stop a GUI you started, use the handle you got from starting it (`$p.Kill()`) or `taskkill /PID`.
 - Screenshots of the GUI for checking: capture only the app window (`--shot`, PrintWindow), never the whole screen.
   Never close a sane-term window the user has open — build with the other preset if the exe is locked.

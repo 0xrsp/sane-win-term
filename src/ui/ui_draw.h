@@ -2,7 +2,7 @@
 // Custom-drawn UI pieces shared by the title row, menus, settings and dialogs (DESIGN.md §8): vector icons and the
 // few widgets whose ImGui look can't be styled flat enough. Colors come from g_pal (theme.h); every size is in
 // pixels at the current DPI. ImGui's own widgets (InputText, Button, tables) are used where styling suffices.
-#include "core/types.h"
+#include "zc/types.h"
 #include "imgui.h"
 
 namespace sane {

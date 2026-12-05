@@ -1,8 +1,8 @@
 #pragma once
 // User settings in one ini file (DESIGN.md §7). Parsing / writing are pure functions over text; load / save do the
 // file I/O (atomic save). Owner: agent C (config).
-#include "core/types.h"
-#include "core/vec.h"
+#include "zc/types.h"
+#include "zc/vec.h"
 
 namespace sane {
 

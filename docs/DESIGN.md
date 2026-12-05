@@ -45,7 +45,7 @@ Source areas (one directory each, picked up by glob — no central lists to edit
 
 | Dir | Contents | Win32? | Tested by |
 |---|---|---|---|
-| `src/core` | types, `Vec<T>`, UTF-8 ↔ UTF-16, timer | minimal | tests |
+| `third_party/libzcomms` | shared code (git submodule, decision 16): types, `Vec<T>`, UTF-8 ↔ UTF-16, timer, ini, file I/O, path checks, file trust, hardening, `zc_ui` window / D3D11 / fonts / clipboard / dialogs, test runner | yes | its own tests |
 | `src/term` | VT parser, screen / scrollback model, char widths, selection text, key → VT bytes | **no** | `tests/test_term*.cpp`, `test_input.cpp` |
 | `src/pty` | ConPTY spawn / IO / resize / close, elevated broker + protocol, cwd query | yes | `tests/test_pty.cpp` |
 | `src/shell` | built-in profile detection (cmd, powershell, pwsh, Git Bash, WSL), command line + env | yes | `tests/test_shell.cpp` |
@@ -55,8 +55,8 @@ Source areas (one directory each, picked up by glob — no central lists to edit
 | `src/broker` | sane-term-broker.exe: the elevated helper alone, for embedding hosts (§13) | yes | `tests/test_pty.cpp` |
 | `include` | `sane_term.h`, the only public header (§13) | — | — |
 
-`sane_core` (static lib) = core + term + pty + shell + config (no ImGui); `sane_term` (static lib) = `src/ui` on top of
-it + ImGui: what a host links. `sane-term` (GUI) links `sane_term`; `sane-term-tests` and `sane-term-broker` link
+`sane_core` (static lib) = term + pty + shell + config on top of libzcomms' `zc_core` / `zc_text` / `zc_fs` / `zc_os` (no
+ImGui); `sane_term` (static lib) = `src/ui` on top of it + `zc_ui` + ImGui: what a host links. `sane-term` (GUI) links `sane_term`; `sane-term-tests` and `sane-term-broker` link
 `sane_core` only. Everything is in namespace `sane`.
 
 ## 3. Build
@@ -307,7 +307,7 @@ Dir=K:\source                   ; empty = DefaultDir
 
 ## 9. Testing
 
-- `build/<preset>/sane-term-tests.exe [filter] [-v]` — unit tests for term (byte streams → expected grid, cursor,
+- `build/<preset>/sane-term-tests.exe [filter...] [-v] [-l] [-k]` — unit tests for term (byte streams → expected grid, cursor,
   attributes, replies), input translation, config round trips, profile command lines, and live ConPTY tests
   (`cmd.exe /c echo` → text appears in a Term; resize; exit code; broker protocol through a non-elevated broker
   started with `--pty-broker` via `CreateProcess`, so no UAC prompt in tests; the same through
@@ -401,6 +401,14 @@ Dir=K:\source                   ; empty = DefaultDir
     the shell, nothing that could split a command line. Trailing sentence punctuation and unbalanced `)` / `]` are
     dropped. OSC 8 hyperlinks stay ignored (their target is hidden behind arbitrary text and would need per-cell
     link storage).
+16. The code the apps share (core types and strings, ini, file I/O, path checks, file trust, hardening, the window /
+    D3D11 / placement / fonts / clipboard / dialog pieces) comes from libzcomms, a git submodule
+    (`third_party/libzcomms`), instead of our own copies. The terminal itself (VT emulator, ConPTY + broker, shells,
+    box glyphs) stays here: this library is how the other apps get it. Behaviour is unchanged (libzcomms'
+    `docs/migration/*.md` settings: the ini dialect flags, `HARDEN_DEFAULT`, 1100 × 700 / 200 × 150 placement, 1 MiB
+    paste limit, ...) except where its hardening differs on bad input: path conversions that don't fit fail instead of
+    truncating, error text for codes Windows has no message for reads `error 0x...`, the folder picker never changes
+    the working directory.
 
 ## 11. Implementation notes (Phase 1 interpretations)
 
@@ -433,7 +441,7 @@ same-user code trying to borrow elevation through the GUI.
   first calls of `wWinMain` (before the broker branch); linked with `/DEPENDENTLOADFLAG:0x800`, `/guard:cf`,
   `/CETCOMPAT`, `/Brepro`; d3d11 / dwmapi / d3dcompiler_47 are delay-loaded (broker mode never loads them); ImGui's
   gamepad (xinput) support is off. A DLL planted next to the exe is not loaded (verified against v0.1.0, which did).
-- **Process lockdown** (`core/hardening.cpp`, GUI and broker): the process DACL denies the same user
+- **Process lockdown** (`zc/harden.h` (libzcomms), GUI and broker): the process DACL denies the same user
   `PROCESS_DUP_HANDLE`, `VM_READ` / `VM_WRITE` / `VM_OPERATION`, `CREATE_THREAD`, `WRITE_DAC`, `READ_CONTROL`
   (an `OWNER RIGHTS` ACE removes the owner's implicit rights; query / synchronize / terminate stay, so taskkill
   works); a TLS callback + start-up sweep lock every thread the same way (the token default DACL is left alone:
@@ -452,8 +460,8 @@ same-user code trying to borrow elevation through the GUI.
 - **Terminal output**: replies are numeric only (no title / OSC / DECRQSS echo); OSC 8 / 52 ignored; Ctrl+click
   opens only visible ASCII `http(s)` URLs and only on trusted input (§10.15); OSC 7 / 9;9
   accepted only as local drive or POSIX paths (OSC 7 host must be empty, `localhost` or this machine) and
-  re-validated by the GUI (`core/pathcheck`); titles are cleaned of C0 / C1 / bidi / format characters
-  (`core/textclean`) and a non-elevated tab can't claim `Administrator:`; output is fed in 1 KiB slices with the lock
+  re-validated by the GUI (`zc/pathsafe.h`); titles are cleaned of C0 / C1 / bidi / format characters
+  (`zc/text.h`) and a non-elevated tab can't claim `Administrator:`; output is fed in 1 KiB slices with the lock
   yielded every 4 ms, and REP / insert mode are linear, so hostile output can't freeze the window.
 - **Paste / copy**: one filter for all pastes keeps only TAB / CR / LF of the control characters (no ESC, ^C, C1);
   multi-line or > 5 KB pastes ask first (`WarnPaste`, "Don't ask again"); a single copied line loses its trailing
@@ -478,8 +486,10 @@ The terminal is also a static library for other Dear ImGui applications on Win32
 git submodule). The host adds this repository with `add_subdirectory` and links `sane_term`; `include/sane_term.h` is
 the whole contract (its header comment shows the call sequence). sane-term.exe makes the same calls (decision 14).
 
-- **Isolation**: all code is in namespace `sane`; `src/` is a private include path, so the host's own `core/str.h`,
-  `term/term.h`, `Config`, `g_config`, `str_copy` ... never meet ours. Compile flags stay private and link options
+- **Isolation**: all code is in namespace `sane`; `src/` is a private include path, so the host's own `term/term.h`,
+  `Config`, `g_config` ... never meet ours. The shared code is libzcomms (global names, no namespace): a host that
+  has it too keeps one copy (we `add_subdirectory` it only when `zc_core` doesn't exist yet), and a host must not
+  carry its own global copies of the same names (`Vec`, `str_copy`, `timer_now`, ...). Compile flags stay private and link options
   (CFG, CET, DLL search) stay on our exes. ImGui: the host's `imgui` target when it exists (same Dear ImGui version
   with `IMGUI_USE_WCHAR32`: one ImGui, one context), else the vendored copy. The CRT must match (static).
 - **Host → library** (`Host`): the HWND (clipboard, folder picker parent, key routing; `set_window` when created

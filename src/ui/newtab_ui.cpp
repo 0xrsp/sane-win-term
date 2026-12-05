@@ -6,8 +6,8 @@
 #include "ui/tabs.h"
 #include "ui/theme.h"
 #include "ui/ui_draw.h"
-#include "core/pathcheck.h"
-#include "core/str.h"
+#include "zc/pathsafe.h"
+#include "zc/str.h"
 #include "pty/pty.h"
 #include "imgui.h"
 #include <stdio.h>

@@ -7,8 +7,9 @@
 #include "ui/tabs.h"
 #include "ui/theme.h"
 #include "ui/ui_draw.h"
-#include "core/str.h"
-#include "core/timer.h"
+#include "zc/clipboard.h"
+#include "zc/str.h"
+#include "zc/timer.h"
 #include "imgui.h"
 #include "term/input.h"
 #include <math.h>
@@ -101,67 +102,6 @@ static void set_scroll(TermView* v, i64 scroll) {
     v->anchor_abs = v->bottom_top_abs - v->scroll;
 }
 
-// ---- clipboard -------------------------------------------------------------------------------------------
-
-static bool open_clipboard() {
-    for (u32 i = 0; i < 5; ++i) {
-        if (OpenClipboard((HWND)app_hwnd())) return true;
-        Sleep(5);
-    }
-    return false;
-}
-
-static void clipboard_set(const char* s, u32 len) {
-    if (!len || len > 0x7FFFFFFF) return;
-    const int wn = MultiByteToWideChar(CP_UTF8, 0, s, (int)len, nullptr, 0);
-    if (wn <= 0) return;
-    HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE, ((size_t)wn + 1) * sizeof(wchar_t));
-    if (!h) return;
-    wchar_t* w = (wchar_t*)GlobalLock(h);
-    if (!w) {
-        GlobalFree(h);
-        return;
-    }
-    MultiByteToWideChar(CP_UTF8, 0, s, (int)len, w, wn);
-    w[wn] = 0;
-    GlobalUnlock(h);
-    if (!open_clipboard()) {
-        GlobalFree(h);
-        return;
-    }
-    EmptyClipboard();
-    if (!SetClipboardData(CF_UNICODETEXT, h)) GlobalFree(h);
-    CloseClipboard();
-}
-
-// Clipboard text as UTF-8 (malloc'd, caller frees); null when empty / unavailable, or when it is longer than
-// kPasteMax bytes (*too_large set; nothing that big is allocated).
-static char* clipboard_get(u32* out_len, bool* too_large) {
-    *out_len = 0;
-    *too_large = false;
-    if (!IsClipboardFormatAvailable(CF_UNICODETEXT) || !open_clipboard()) return nullptr;
-    char* s = nullptr;
-    if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) {
-        if (const wchar_t* w = (const wchar_t*)GlobalLock(h)) {
-            // Every UTF-16 unit is at least one UTF-8 byte: more than kPasteMax units is too large unconverted.
-            size_t units = GlobalSize(h) / sizeof(wchar_t);
-            if (units > (size_t)kPasteMax + 1) units = (size_t)kPasteMax + 1;
-            const size_t wl = wcsnlen(w, units);
-            const int n = wl && wl <= kPasteMax ? WideCharToMultiByte(CP_UTF8, 0, w, (int)wl, nullptr, 0, nullptr, nullptr) : 0;
-            if (wl > kPasteMax || (u32)n > kPasteMax) {
-                *too_large = true;
-            } else if (n > 0 && (s = (char*)malloc((size_t)n + 1)) != nullptr) {
-                WideCharToMultiByte(CP_UTF8, 0, w, (int)wl, s, n, nullptr, nullptr);
-                s[n] = 0;
-                *out_len = (u32)n;
-            }
-            GlobalUnlock(h);
-        }
-    }
-    CloseClipboard();
-    return s;
-}
-
 static void copy_selection(Tab* tab, bool clear) {
     TermView* v = &tab->view;
     if (!v->has_sel) return;
@@ -175,7 +115,7 @@ static void copy_selection(Tab* tab, bool clear) {
     }
     ReleaseSRWLockShared(&tab->lock);
     if (buf) {
-        clipboard_set(buf, (u32)strnlen(buf, (size_t)len + 1));
+        clipboard_set(app_hwnd(), buf, (u32)strnlen(buf, (size_t)len + 1));
         if (buf != stack) free(buf);
     }
     if (clear) v->has_sel = v->selecting = false;
@@ -321,7 +261,7 @@ void term_view_paste(Tab* tab) {
     if (!can_input(tab) || !input_trusted(tab)) return;
     u32 len = 0;
     bool too_large = false;
-    char* text = clipboard_get(&len, &too_large);
+    char* text = clipboard_get(app_hwnd(), &len, kPasteMax, &too_large);
     if (too_large) {
         tabbar_notify("Not pasted: the clipboard text is larger than 1 MB.");
         return;

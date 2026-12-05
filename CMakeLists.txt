@@ -55,9 +55,16 @@ if(NOT TARGET imgui)
     target_link_libraries(imgui PRIVATE sane_flags)
 endif()
 
+# libzcomms (third_party/libzcomms, git submodule): the shared core / text / fs / os / ui code. A host that already
+# has it (same submodule) keeps its own copy; otherwise it's added here, after `imgui` so zc_ui builds against ours.
+# Only the areas we use are linked (not `zcomms`: its term / pty areas are ours, in src/term and src/pty).
+if(NOT TARGET zc_core)
+    add_subdirectory(${ST_DIR}/third_party/libzcomms ${CMAKE_CURRENT_BINARY_DIR}/libzcomms EXCLUDE_FROM_ALL)
+endif()
+
 # Core: everything that isn't UI (shared by the library, the exes and the tests). One directory per area, picked up
 # by glob so parallel work on different areas never touches this file.
-set(ST_CORE_DIRS core term pty shell config)
+set(ST_CORE_DIRS term pty shell config)
 set(ST_CORE_GLOBS "")
 foreach(dir ${ST_CORE_DIRS})
     list(APPEND ST_CORE_GLOBS ${ST_DIR}/src/${dir}/*.cpp)
@@ -65,13 +72,13 @@ endforeach()
 file(GLOB ST_CORE_SRC CONFIGURE_DEPENDS ${ST_CORE_GLOBS})
 add_library(sane_core STATIC ${ST_CORE_SRC})
 target_link_libraries(sane_core PRIVATE sane_flags sane_warnings)
-target_link_libraries(sane_core PUBLIC advapi32 shell32 ole32)
+target_link_libraries(sane_core PUBLIC zc_core zc_text zc_fs zc_os advapi32 shell32 ole32)
 
 # The library hosts link (sane_term.h): the terminal UI, every src/ui/*.cpp. Only include/ is public.
 file(GLOB ST_UI_SRC CONFIGURE_DEPENDS ${ST_DIR}/src/ui/*.cpp)
 add_library(sane_term STATIC ${ST_UI_SRC})
 target_include_directories(sane_term PUBLIC ${ST_DIR}/include)
-target_link_libraries(sane_term PUBLIC sane_core imgui PRIVATE sane_flags sane_warnings)
+target_link_libraries(sane_term PUBLIC sane_core zc_ui imgui PRIVATE sane_flags sane_warnings)
 target_link_libraries(sane_term PUBLIC comdlg32 shell32 ole32)
 
 # The elevated helper on its own, for hosts that shouldn't run their own exe elevated (set_broker_exe). Links the
@@ -101,7 +108,7 @@ if(SANE_TERM_BUILD_APP)
     target_link_libraries(sane-term PRIVATE sane_term sane_flags sane_warnings sane_exe_flags
         d3d11 dxgi dwmapi windowscodecs)
     target_link_options(sane-term PRIVATE /MANIFEST:NO)
-    # GUI-only DLLs load on first use, after wWinMain restricted the DLL search (hardening.cpp): the --pty-broker mode
+    # GUI-only DLLs load on first use, after wWinMain restricted the DLL search (zc/harden.h): the --pty-broker mode
     # never loads them.
     target_link_options(sane-term PRIVATE /DELAYLOAD:d3d11.dll /DELAYLOAD:dwmapi.dll /DELAYLOAD:d3dcompiler_47.dll)
     target_link_libraries(sane-term PRIVATE delayimp)
@@ -112,7 +119,7 @@ if(SANE_TERM_BUILD_TESTS AND SANE_TERM_BUILD_APP)
     file(GLOB ST_TEST_SRC CONFIGURE_DEPENDS ${ST_DIR}/tests/*.cpp)
     add_executable(sane-term-tests ${ST_TEST_SRC})
     target_include_directories(sane-term-tests PRIVATE ${ST_DIR}/tests)
-    target_link_libraries(sane-term-tests PRIVATE sane_core sane_flags sane_warnings sane_exe_flags)
+    target_link_libraries(sane-term-tests PRIVATE sane_core zc_test sane_flags sane_warnings sane_exe_flags)
     # The broker tests start the GUI exe and sane-term-broker.exe with --pty-broker (non-elevated).
     add_dependencies(sane-term-tests sane-term sane-term-broker)
     target_compile_definitions(sane-term-tests PRIVATE ST_GUI_EXE="$<TARGET_FILE:sane-term>"

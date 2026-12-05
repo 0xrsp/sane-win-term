@@ -1,7 +1,7 @@
 // Public pty API: a Pty is either a local ConPTY session (pty_local.cpp) or a session hosted by the elevated broker
 // (pty_elevated.cpp, pty_broker.cpp).
 #include "pty/pty_internal.h"
-#include "core/str.h"
+#include "zc/str.h"
 #include <stdlib.h>
 
 namespace sane {

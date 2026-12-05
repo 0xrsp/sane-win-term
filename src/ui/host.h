@@ -2,7 +2,7 @@
 // Services the UI files get from the host application (the public sane_term.h: Host) and the state they share
 // (ui/host.cpp, ui/host_input.cpp). UI thread only unless noted.
 #include "config/config.h"
-#include "core/types.h"
+#include "zc/types.h"
 #include "shell/profiles.h"
 
 namespace sane {

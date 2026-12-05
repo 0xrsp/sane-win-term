@@ -1,10 +1,10 @@
 // Detection of the built-in shells from trusted sources (DESIGN.md §6): the system directory, the Program Files
 // known folder and HKLM, never %ComSpec% / %SystemRoot% / %ProgramFiles% (per-user environment variables override
 // them). Per-user installs (HKCU, %LocalAppData%, the user's PATH) are still found but reported as such.
-#include "core/str.h"
+#include "zc/appdirs.h"
+#include "zc/str.h"
 #include "shell/profiles.h"
 #include <windows.h>
-#include <shlobj.h>
 #include <stdlib.h>
 #include <wchar.h>
 
@@ -12,9 +12,6 @@ namespace sane {
 
 namespace {
 constexpr u32 WPATH_MAX = 1024;
-// Known folder ids, defined here so no uuid.lib is needed.
-const GUID PROGRAM_FILES = { 0x905E63B6, 0xC1BF, 0x494E, { 0xB2, 0x9C, 0x65, 0xB7, 0x32, 0xD3, 0xD2, 0x1A } };
-const GUID LOCAL_APP_DATA = { 0xF1B32785, 0x6FBA, 0x4FCF, { 0x9D, 0x55, 0x7B, 0x8E, 0x7F, 0x15, 0x70, 0x91 } };
 }  // namespace
 
 static bool file_exists_w(const wchar_t* path) {
@@ -22,13 +19,10 @@ static bool file_exists_w(const wchar_t* path) {
     return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
 }
 
-static bool known_folder(const GUID& id, wchar_t* out, u32 cap) {
+static bool known_folder_w(u8 which, wchar_t* out, u32 cap) {
+    char p8[PATH_CAP];
     out[0] = 0;
-    PWSTR p = nullptr;
-    const bool ok = SUCCEEDED(SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, nullptr, &p)) && p && wcslen(p) < cap;
-    if (ok) wcsncpy_s(out, cap, p, _TRUNCATE);
-    CoTaskMemFree(p);
-    return ok && out[0];
+    return known_folder(which, p8, sizeof(p8)) && wide_from_utf8(out, cap, p8) > 0;
 }
 
 static bool system_dir(wchar_t* out, u32 cap) {
@@ -37,14 +31,7 @@ static bool system_dir(wchar_t* out, u32 cap) {
 }
 
 // UTF-8 copy that refuses to truncate (a cut path could name another file).
-static bool to_utf8_exact(char* out, u32 cap, const wchar_t* s) {
-    const int need = WideCharToMultiByte(CP_UTF8, 0, s, -1, nullptr, 0, nullptr, nullptr);
-    if (need <= 0 || (u32)need > cap) {
-        if (cap) out[0] = 0;
-        return false;
-    }
-    return utf8_from_wide(out, cap, s) > 0;
-}
+static bool to_utf8_exact(char* out, u32 cap, const wchar_t* s) { return utf8_from_wide(out, cap, s) > 0; }
 
 bool shell_system_exe(const char* name, char* out, u32 cap) {
     if (cap) out[0] = 0;
@@ -74,9 +61,9 @@ static bool git_bash_from_registry(HKEY root, char* out, u32 cap) {
     return git_bash_in(dir, out, cap);
 }
 
-static bool git_bash_in_known(const GUID& folder, const wchar_t* sub, char* out, u32 cap) {
+static bool git_bash_in_known(u8 folder, const wchar_t* sub, char* out, u32 cap) {
     wchar_t base[WPATH_MAX], dir[WPATH_MAX];
-    if (!known_folder(folder, base, WPATH_MAX)) return false;
+    if (!known_folder_w(folder, base, WPATH_MAX)) return false;
     if (_snwprintf_s(dir, WPATH_MAX, _TRUNCATE, L"%s\\%s", base, sub) < 0) return false;
     return git_bash_in(dir, out, cap);
 }
@@ -84,9 +71,9 @@ static bool git_bash_in_known(const GUID& folder, const wchar_t* sub, char* out,
 bool shell_find_git_bash(char* out, u32 cap, bool* per_user) {
     if (cap) out[0] = 0;
     if (per_user) *per_user = false;
-    if (git_bash_from_registry(HKEY_LOCAL_MACHINE, out, cap) || git_bash_in_known(PROGRAM_FILES, L"Git", out, cap))
+    if (git_bash_from_registry(HKEY_LOCAL_MACHINE, out, cap) || git_bash_in_known(KNOWN_PROGRAM_FILES, L"Git", out, cap))
         return true;
-    if (git_bash_from_registry(HKEY_CURRENT_USER, out, cap) || git_bash_in_known(LOCAL_APP_DATA, L"Programs\\Git", out, cap)) {
+    if (git_bash_from_registry(HKEY_CURRENT_USER, out, cap) || git_bash_in_known(KNOWN_LOCAL_APP_DATA, L"Programs\\Git", out, cap)) {
         if (per_user) *per_user = true;
         return true;
     }
@@ -104,7 +91,7 @@ static i32 pwsh_dir_rank(const wchar_t* name) {
 
 static bool pwsh_in_program_files(char* out, u32 cap) {
     wchar_t base[WPATH_MAX], pattern[WPATH_MAX], best[WPATH_MAX] = {};
-    if (!known_folder(PROGRAM_FILES, base, WPATH_MAX)) return false;
+    if (!known_folder_w(KNOWN_PROGRAM_FILES, base, WPATH_MAX)) return false;
     if (_snwprintf_s(pattern, WPATH_MAX, _TRUNCATE, L"%s\\PowerShell\\*", base) < 0) return false;
     WIN32_FIND_DATAW fd;
     HANDLE h = FindFirstFileExW(pattern, FindExInfoBasic, &fd, FindExSearchLimitToDirectories, nullptr, 0);
@@ -168,7 +155,7 @@ bool shell_find_on_path(const char* name, char* out, u32 cap, bool* per_user) {
             // Machine-wide when it lives in Program Files or the Windows directory; else (WindowsApps alias, scoop,
             // a user PATH entry) per-user.
             wchar_t pf[WPATH_MAX], win[WPATH_MAX];
-            const bool machine = (known_folder(PROGRAM_FILES, pf, WPATH_MAX) && is_under(exe, pf)) ||
+            const bool machine = (known_folder_w(KNOWN_PROGRAM_FILES, pf, WPATH_MAX) && is_under(exe, pf)) ||
                                  (GetSystemWindowsDirectoryW(win, WPATH_MAX) && is_under(exe, win));
             if (per_user) *per_user = !machine;
         }

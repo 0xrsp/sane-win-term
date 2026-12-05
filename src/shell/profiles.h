@@ -1,7 +1,7 @@
 #pragma once
 // Shell profiles (DESIGN.md §6): built-ins detected on this machine + custom ones from the config. Admin is a launch
 // flag, not a profile property. Owner: agent C (config + shells).
-#include "core/types.h"
+#include "zc/types.h"
 #include "config/config.h"
 
 namespace sane {

@@ -2,7 +2,9 @@
 // 4 px control / 6 px popup rounding, no shadows — + the fonts (Inter embedded, Segoe UI Semibold for headings,
 // Cascadia Mono / Consolas with merged fallbacks).
 #include "ui/theme.h"
-#include <windows.h>
+#include "zc/colors.h"
+#include "zc/fonts.h"
+#include "zc/win_style.h"
 #include <math.h>
 #include <string.h>
 
@@ -13,15 +15,7 @@ Palette g_pal;
 
 static f32 s_scale = 1.0f;
 
-static constexpr ImVec4 rgb(u32 hex, f32 a = 1.0f) {
-    return ImVec4(((hex >> 16) & 0xFF) / 255.0f, ((hex >> 8) & 0xFF) / 255.0f, (hex & 0xFF) / 255.0f, a);
-}
-
-ImVec4 theme_mix(ImVec4 a, ImVec4 b, f32 t) {
-    return ImVec4(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, a.w + (b.w - a.w) * t);
-}
-
-static ImVec4 alpha(ImVec4 c, f32 a) { return ImVec4(c.x, c.y, c.z, a); }
+ImVec4 theme_mix(ImVec4 a, ImVec4 b, f32 t) { return mix(a, b, t); }
 
 // ---- palettes ------------------------------------------------------------------------------------------
 // Colors as 0xRRGGBB. One neutral ramp (page < surface < field, hairline borders) and one accent per mode; hover /
@@ -71,14 +65,6 @@ static u32 s_mode = MODE_SYSTEM;
 static u32 s_cur = ROW_DARK;            // effective row in THEMES
 static bool s_changed = false;
 
-// Windows "Choose your app mode" (Settings > Personalization > Colors). Missing value = light.
-static bool system_prefers_dark() {
-    DWORD light = 1, size = sizeof(light);
-    RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"AppsUseLightTheme",
-                 RRF_RT_REG_DWORD, nullptr, &light, &size);
-    return light == 0;
-}
-
 static u32 row_of(u32 mode) {
     if (mode == MODE_SYSTEM) return system_prefers_dark() ? ROW_DARK : ROW_LIGHT;
     return mode == MODE_LIGHT ? ROW_LIGHT : ROW_DARK;
@@ -111,97 +97,18 @@ bool theme_take_change() {
 
 bool theme_is_dark() { return THEMES[s_cur].dark; }
 
-static void to_rgb(u32 hex, f32 out[3]) {
-    const ImVec4 c = rgb(hex);
-    out[0] = c.x;
-    out[1] = c.y;
-    out[2] = c.z;
-}
-void theme_bg_rgb(f32 out[3]) { to_rgb(THEMES[s_cur].page, out); }
+void theme_bg_rgb(f32 out[3]) { rgb3(THEMES[s_cur].page, out); }
 f32 theme_scale() { return s_scale; }
 
 // ---- fonts ---------------------------------------------------------------------------------------------
 
-// Sharp text: rasterize at the exact pixel size, no oversampling, glyph advances snapped to pixels. The font data
-// is never owned by the atlas: it is the embedded resource or a read-only mapping of the font file.
-static ImFontConfig sharp_config(bool merge) {
-    ImFontConfig cfg;
-    cfg.FontDataOwnedByAtlas = false;
-    cfg.OversampleH = 1;
-    cfg.OversampleV = 1;
-    cfg.PixelSnapH = true;
-    cfg.MergeMode = merge;
-    return cfg;
-}
-
-namespace {
-struct MappedFont {
-    const wchar_t* file;
-    void* data;
-    u32 size;
-    bool tried;
-};
-}  // namespace
-
-// %WINDIR%\Fonts files mapped read-only on first use; kept for the process lifetime (the atlas references them,
-// and fallback glyphs are baked lazily). Shared by the UI and mono fonts.
-static MappedFont s_files[] = {
-    { L"CascadiaMono.ttf" }, { L"consola.ttf" }, { L"segoeui.ttf" }, { L"seguisb.ttf" }, { L"seguisym.ttf" },
-    { L"seguiemj.ttf" }, { L"msgothic.ttc" }, { L"msyh.ttc" }, { L"malgun.ttf" }, { L"SegoeIcons.ttf" }, { L"segmdl2.ttf" },
-};
-
-// Fallbacks merged after the main font, in lookup order: symbols / box drawing, Japanese (kana + common kanji),
-// Chinese (wider Han coverage), Korean (Hangul), emoji (monochrome outlines). Missing files are skipped. Only the
-// glyphs actually used are baked, and the files are mapped, so the cost is address space plus the touched pages.
-static const wchar_t* const FALLBACKS[] = { L"seguisym.ttf", L"msgothic.ttc", L"msyh.ttc", L"malgun.ttf", L"seguiemj.ttf" };
-
-static ImFont* add_file_font(const wchar_t* file, bool merge);
-
+// Fallbacks merged after the main font, in lookup order (zc default_fallback_fonts): symbols / box drawing,
+// Japanese, Chinese, Korean, emoji. Missing files are skipped; font files are mapped read-only and only the glyphs
+// actually used are baked.
 static void add_fallbacks() {
-    for (const wchar_t* f : FALLBACKS) add_file_font(f, true);
-}
-
-static MappedFont* map_font(const wchar_t* file) {
-    MappedFont* m = nullptr;
-    for (MappedFont& f : s_files)
-        if (!wcscmp(f.file, file)) m = &f;
-    if (!m) return nullptr;
-    if (!m->tried) {
-        m->tried = true;
-        wchar_t path[MAX_PATH];
-        const UINT n = GetWindowsDirectoryW(path, MAX_PATH);
-        if (n == 0 || n >= MAX_PATH || wcscat_s(path, L"\\Fonts\\") || wcscat_s(path, file)) return nullptr;
-        HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (h == INVALID_HANDLE_VALUE) return nullptr;
-        LARGE_INTEGER size = {};
-        if (GetFileSizeEx(h, &size) && size.QuadPart > 0 && size.QuadPart < 0x7FFFFFFF) {
-            if (HANDLE map = CreateFileMappingW(h, nullptr, PAGE_READONLY, 0, 0, nullptr)) {
-                m->data = MapViewOfFile(map, FILE_MAP_READ, 0, 0, 0);
-                if (m->data) m->size = (u32)size.QuadPart;
-                CloseHandle(map);   // the view keeps the mapping alive
-            }
-        }
-        CloseHandle(h);
-    }
-    return m->data ? m : nullptr;
-}
-
-static ImFont* add_file_font(const wchar_t* file, bool merge) {
-    MappedFont* m = map_font(file);
-    if (!m) return nullptr;
-    ImFontConfig cfg = sharp_config(merge);
-    return ImGui::GetIO().Fonts->AddFontFromMemoryTTF(m->data, (int)m->size, 0.0f, &cfg);
-}
-
-static ImFont* add_embedded_inter() {
-    HRSRC res = FindResourceW(nullptr, L"ST_FONT_INTER", MAKEINTRESOURCEW(10));    // 10 = RT_RCDATA
-    if (!res) return nullptr;
-    HGLOBAL h = LoadResource(nullptr, res);
-    const DWORD size = SizeofResource(nullptr, res);
-    void* data = h ? LockResource(h) : nullptr;
-    if (!data || !size) return nullptr;
-    ImFontConfig cfg = sharp_config(false);
-    return ImGui::GetIO().Fonts->AddFontFromMemoryTTF(data, (int)size, 0.0f, &cfg);
+    u32 n = 0;
+    const wchar_t* const* files = default_fallback_fonts(&n);
+    add_fallback_fonts(files, n);
 }
 
 // The fonts `given` has (null = none), the others loaded. `inter`: the UI font is the embedded Inter (sane-term.exe's
@@ -210,7 +117,7 @@ static void load_fonts(const ThemeFonts* given, bool inter) {
     g_fonts = given ? *given : ThemeFonts{};
     // UI: Inter (embedded) → Segoe UI, + the fallbacks (⚙ ▾, CJK tab titles, ...).
     if (!g_fonts.regular) {
-        if (inter) g_fonts.regular = add_embedded_inter();
+        if (inter) g_fonts.regular = add_embedded_font(nullptr, L"ST_FONT_INTER");
         if (!g_fonts.regular) g_fonts.regular = add_file_font(L"segoeui.ttf", false);
         if (g_fonts.regular) add_fallbacks();
     }
@@ -219,15 +126,14 @@ static void load_fonts(const ThemeFonts* given, bool inter) {
     // Terminal: Cascadia Mono → Consolas, + the same fallbacks. Merged sources are only consulted for glyphs the
     // mono font lacks; term_view places every glyph on the cell grid, so their metrics don't matter.
     if (!g_fonts.mono) {
-        g_fonts.mono = add_file_font(L"CascadiaMono.ttf", false);
-        if (!g_fonts.mono) g_fonts.mono = add_file_font(L"consola.ttf", false);
+        g_fonts.mono = add_mono_font();
         if (g_fonts.mono) add_fallbacks();
     }
     // Icons (gear, caption buttons, ...): the font Windows draws its own with. Its em box is ascent + descent, so the
     // ImGui size is the em size. Only the glyphs drawn are baked.
     if (!g_fonts.icons) {
-        g_fonts.icons = add_file_font(L"SegoeIcons.ttf", false);
-        if (!g_fonts.icons) g_fonts.icons = add_file_font(L"segmdl2.ttf", false);
+        static const wchar_t* const ICONS[] = { L"SegoeIcons.ttf", L"segmdl2.ttf" };
+        g_fonts.icons = add_first_file_font(ICONS, ARRAY_COUNT(ICONS), false);
     }
     if (!g_fonts.regular) g_fonts.regular = ImGui::GetIO().Fonts->AddFontDefault();
     if (!g_fonts.mono) g_fonts.mono = g_fonts.regular;
@@ -278,7 +184,7 @@ void theme_apply_style(f32 scale) {
     s.ScaleAllSizes(scale);
     s.FontScaleDpi = scale;
     s.FontScaleMain = font_scale_main;
-    s.FontSizeBase = roundf(14.0f * scale) / scale;    // whole-pixel body text (14 px at 100 %)
+    s.FontSizeBase = snap_font_size(14.0f, scale);    // whole-pixel body text (14 px at 100 %)
 
     // Everything is flat: fills from the ramp, 1 px borders, overlays for hover / press. Title bars, tabs and grips
     // are never ImGui's (titlebar.cpp, tabbar.cpp, ui_draw.cpp draw their own).

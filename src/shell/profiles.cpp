@@ -1,6 +1,6 @@
 // Shell profiles (DESIGN.md §6): the built-ins present on this machine, then the config's custom profiles.
 #include "shell/profiles.h"
-#include "core/str.h"
+#include "zc/str.h"
 #include <string.h>
 
 namespace sane {

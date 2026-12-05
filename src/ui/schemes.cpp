@@ -2,7 +2,7 @@
 // projects) and tagged-color resolution. `selection` is drawn as a translucent overlay, so it is a light color on
 // dark schemes and a saturated one on light schemes.
 #include "ui/schemes.h"
-#include "core/str.h"
+#include "zc/str.h"
 #include "term/term.h"
 
 namespace sane {

@@ -1,11 +1,12 @@
-// Ini text <-> Config (DESIGN.md §7). Pure: no Win32, unit-tested with strings.
+// Ini text <-> Config (DESIGN.md §7). Pure: no Win32, unit-tested with strings. Lexing and writing are zc/ini.h.
 //
 // Format: [Section] headers and Key=Value lines; section / key names are case-insensitive; `;` / `#` start a comment
 // line, and in a value they start a trailing comment when preceded by whitespace (`DefaultDir=C:\x  ; note`). A value
 // in double quotes is taken verbatim up to the last quote (the writer quotes values that would otherwise be cut or
 // trimmed). Command and Env values are taken verbatim (only trimmed): `;` and `#` are common in command lines.
 #include "config/config.h"
-#include "core/str.h"
+#include "zc/ini.h"
+#include "zc/str.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -29,7 +30,15 @@ struct ParseState {
     StartupTab startup;
 };
 
-constexpr u32 VALUE_MAX = 4096;
+// Our format as a zc/ini.h dialect: trailing comments, verbatim quotes, raw values for Command / Env, lines longer
+// than 4096 bytes cut (not skipped), "[name" without ']' ends the section and its keys are ignored, a '\r' at the
+// start of a line / key / value kept.
+constexpr IniDialect INI_DIALECT = {
+    INI_TRAILING_COMMENTS | INI_QUOTES_VERBATIM | INI_KEEP_RAW | INI_CUT_LONG_LINES | INI_BAD_HEADER_SKIPS |
+        INI_KEEP_LEADING_CR,
+    4096,
+};
+constexpr u32 INI_WRITE_FLAGS = INI_TRAILING_COMMENTS | INI_QUOTES_VERBATIM;
 
 }  // namespace
 
@@ -41,48 +50,7 @@ static Span trim(Span s) {
     return s;
 }
 
-static bool span_ieq(Span s, const char* lit) {
-    u32 i = 0;
-    for (; i < s.n && lit[i]; ++i) {
-        char a = s.p[i], b = lit[i];
-        if (a >= 'A' && a <= 'Z') a = (char)(a + 32);
-        if (b >= 'A' && b <= 'Z') b = (char)(b + 32);
-        if (a != b) return false;
-    }
-    return i == s.n && !lit[i];
-}
-
-// Bounded copy of a span into a NUL-terminated buffer; never ends inside a UTF-8 sequence when truncated.
-static void span_copy(char* out, u32 cap, Span s) {
-    if (!cap) return;
-    u32 n = s.n < cap - 1 ? s.n : cap - 1;
-    if (n < s.n)
-        while (n > 0 && ((u8)s.p[n] & 0xC0) == 0x80) --n;
-    memcpy(out, s.p, n);
-    out[n] = 0;
-}
-
-// A plain value: "quoted" → verbatim inside the outer quotes; else cut at a whitespace-preceded ';' / '#' and trimmed.
-static Span plain_value(Span raw) {
-    Span v = trim(raw);
-    if (v.n >= 2 && v.p[0] == '"') {
-        u32 last = v.n - 1;
-        while (last > 0 && v.p[last] != '"') --last;
-        if (last > 0) return Span{ v.p + 1, last - 1 };
-    }
-    for (u32 i = 0; i < raw.n; ++i)
-        if ((raw.p[i] == ';' || raw.p[i] == '#') && i > 0 && is_ws(raw.p[i - 1])) {
-            raw.n = i;
-            break;
-        }
-    return trim(raw);
-}
-
-static bool parse_bool(Span v, bool* out) {
-    if (span_ieq(v, "1") || span_ieq(v, "true") || span_ieq(v, "yes") || span_ieq(v, "on")) { *out = true; return true; }
-    if (span_ieq(v, "0") || span_ieq(v, "false") || span_ieq(v, "no") || span_ieq(v, "off")) { *out = false; return true; }
-    return false;
-}
+static Span span_of(const char* s) { return Span{ s, (u32)strlen(s) }; }
 
 static bool parse_int(Span v, i64* out) {
     u32 i = 0;
@@ -180,134 +148,102 @@ static void end_section(ParseState* st) {
     memset(&st->startup, 0, sizeof(st->startup));
 }
 
-static void parse_general(Config* c, Span key, Span raw) {
-    const Span v = plain_value(raw);
+static void parse_general(Config* c, const char* key, const char* v) {
     bool b;
     i64 n;
     f32 f;
-    if (span_ieq(key, "DefaultProfile")) {
-        if (v.n) span_copy(c->default_profile, sizeof(c->default_profile), v);
-    } else if (span_ieq(key, "DefaultAdmin")) {
-        if (parse_bool(v, &b)) c->default_admin = b;
-    } else if (span_ieq(key, "DefaultDir")) {
-        span_copy(c->default_dir, sizeof(c->default_dir), v);
-    } else if (span_ieq(key, "Scrollback")) {
-        if (parse_int(v, &n)) c->scrollback = (u32)(n < 0 ? 0 : n > 100000 ? 100000 : n);
-    } else if (span_ieq(key, "FontSize")) {
-        if (parse_float(v, &f)) c->font_size = f < 6.0f ? 6.0f : f > 72.0f ? 72.0f : f;
-    } else if (span_ieq(key, "UiScale")) {
+    if (str_ieq(key, "DefaultProfile")) {
+        if (*v) str_copy(c->default_profile, sizeof(c->default_profile), v);
+    } else if (str_ieq(key, "DefaultAdmin")) {
+        if (ini_parse_bool(v, &b)) c->default_admin = b;
+    } else if (str_ieq(key, "DefaultDir")) {
+        str_copy(c->default_dir, sizeof(c->default_dir), v);
+    } else if (str_ieq(key, "Scrollback")) {
+        if (parse_int(span_of(v), &n)) c->scrollback = (u32)(n < 0 ? 0 : n > 100000 ? 100000 : n);
+    } else if (str_ieq(key, "FontSize")) {
+        if (parse_float(span_of(v), &f)) c->font_size = f < 6.0f ? 6.0f : f > 72.0f ? 72.0f : f;
+    } else if (str_ieq(key, "UiScale")) {
         // Whole percent (the file holds two decimals), clamped to 75 %..200 %.
-        if (parse_float(v, &f)) c->ui_scale = f < 0.75f ? 0.75f : f > 2.0f ? 2.0f : (f32)((i64)(f * 100.0f + 0.5f) / 100.0);
-    } else if (span_ieq(key, "Scheme")) {
-        if (v.n) span_copy(c->scheme, sizeof(c->scheme), v);
-    } else if (span_ieq(key, "Theme")) {
-        if (v.n) span_copy(c->theme, sizeof(c->theme), v);
-    } else if (span_ieq(key, "CopyOnSelect")) {
-        if (parse_bool(v, &b)) c->copy_on_select = b;
-    } else if (span_ieq(key, "WarnPaste")) {
-        if (parse_bool(v, &b)) c->warn_paste = b;
-    } else if (span_ieq(key, "CloseOnExit")) {
-        if (span_ieq(v, "always")) c->close_on_exit = CLOSE_ALWAYS;
-        else if (span_ieq(v, "clean")) c->close_on_exit = CLOSE_CLEAN;
-        else if (span_ieq(v, "never")) c->close_on_exit = CLOSE_NEVER;
-    } else if (span_ieq(key, "Window")) {
-        parse_window(v, c);
+        if (parse_float(span_of(v), &f)) c->ui_scale = f < 0.75f ? 0.75f : f > 2.0f ? 2.0f : (f32)((i64)(f * 100.0f + 0.5f) / 100.0);
+    } else if (str_ieq(key, "Scheme")) {
+        if (*v) str_copy(c->scheme, sizeof(c->scheme), v);
+    } else if (str_ieq(key, "Theme")) {
+        if (*v) str_copy(c->theme, sizeof(c->theme), v);
+    } else if (str_ieq(key, "CopyOnSelect")) {
+        if (ini_parse_bool(v, &b)) c->copy_on_select = b;
+    } else if (str_ieq(key, "WarnPaste")) {
+        if (ini_parse_bool(v, &b)) c->warn_paste = b;
+    } else if (str_ieq(key, "CloseOnExit")) {
+        if (str_ieq(v, "always")) c->close_on_exit = CLOSE_ALWAYS;
+        else if (str_ieq(v, "clean")) c->close_on_exit = CLOSE_CLEAN;
+        else if (str_ieq(v, "never")) c->close_on_exit = CLOSE_NEVER;
+    } else if (str_ieq(key, "Window")) {
+        parse_window(span_of(v), c);
     }
 }
 
-static void parse_line(ParseState* st, Span line) {
-    line = trim(line);
-    if (!line.n || line.p[0] == ';' || line.p[0] == '#') return;
-    if (line.p[0] == '[') {
-        end_section(st);
-        u32 close = 1;
-        while (close < line.n && line.p[close] != ']') ++close;
-        if (close == line.n) return;
-        const Span name = trim(Span{ line.p + 1, close - 1 });
-        if (span_ieq(name, "General")) st->section = SEC_GENERAL;
-        else if (span_ieq(name, "Bookmark")) st->section = SEC_BOOKMARK;
-        else if (span_ieq(name, "Profile")) st->section = SEC_PROFILE;
-        else if (span_ieq(name, "StartupTab")) st->section = SEC_STARTUP;
-        return;
-    }
-    u32 eq = 0;
-    while (eq < line.n && line.p[eq] != '=') ++eq;
-    if (eq == line.n) return;
-    const Span key = trim(Span{ line.p, eq });
-    const Span raw = Span{ line.p + eq + 1, line.n - eq - 1 };
+static void parse_entry(ParseState* st, const IniDoc* d, u32 e) {
+    const char* key = ini_key(d, e);
+    const char* v = ini_value(d, e);
     switch (st->section) {
-    case SEC_GENERAL: parse_general(st->c, key, raw); break;
+    case SEC_GENERAL: parse_general(st->c, key, v); break;
     case SEC_BOOKMARK:
-        if (span_ieq(key, "Name")) span_copy(st->bookmark.name, sizeof(st->bookmark.name), plain_value(raw));
-        else if (span_ieq(key, "Path")) span_copy(st->bookmark.path, sizeof(st->bookmark.path), plain_value(raw));
+        if (str_ieq(key, "Name")) str_copy(st->bookmark.name, sizeof(st->bookmark.name), v);
+        else if (str_ieq(key, "Path")) str_copy(st->bookmark.path, sizeof(st->bookmark.path), v);
         break;
     case SEC_PROFILE:
-        if (span_ieq(key, "Name")) span_copy(st->profile.name, sizeof(st->profile.name), plain_value(raw));
-        else if (span_ieq(key, "Command")) span_copy(st->profile.cmdline, sizeof(st->profile.cmdline), trim(raw));
-        else if (span_ieq(key, "Env")) parse_env(trim(raw), st->profile.env, sizeof(st->profile.env));
+        if (str_ieq(key, "Name")) str_copy(st->profile.name, sizeof(st->profile.name), v);
+        else if (str_ieq(key, "Command")) str_copy(st->profile.cmdline, sizeof(st->profile.cmdline), ini_value_raw(d, e));
+        else if (str_ieq(key, "Env")) parse_env(span_of(ini_value_raw(d, e)), st->profile.env, sizeof(st->profile.env));
         break;
     case SEC_STARTUP: {
-        const Span v = plain_value(raw);
         bool b;
-        if (span_ieq(key, "Profile")) span_copy(st->startup.profile, sizeof(st->startup.profile), v);
-        else if (span_ieq(key, "Admin") && parse_bool(v, &b)) st->startup.admin = b;
-        else if (span_ieq(key, "Dir")) span_copy(st->startup.dir, sizeof(st->startup.dir), v);
+        if (str_ieq(key, "Profile")) str_copy(st->startup.profile, sizeof(st->startup.profile), v);
+        else if (str_ieq(key, "Admin") && ini_parse_bool(v, &b)) st->startup.admin = b;
+        else if (str_ieq(key, "Dir")) str_copy(st->startup.dir, sizeof(st->startup.dir), v);
         break;
     }
     default: break;
     }
 }
 
+static u8 section_of(const IniDoc* d, u32 sec) {
+    if (d->sections.data[sec].bad_header) return SEC_NONE;
+    const char* name = ini_section_name(d, sec);
+    if (str_ieq(name, "General")) return SEC_GENERAL;
+    if (str_ieq(name, "Bookmark")) return SEC_BOOKMARK;
+    if (str_ieq(name, "Profile")) return SEC_PROFILE;
+    if (str_ieq(name, "StartupTab")) return SEC_STARTUP;
+    return SEC_NONE;
+}
+
+// Every entry in file order (not ini_get's last occurrence): repeated [General] sections all apply, and a later
+// invalid value keeps the earlier valid one.
 void config_parse(Config* c, const char* text, u64 len) {
     if (!text) return;
-    if (len >= 3 && (u8)text[0] == 0xEF && (u8)text[1] == 0xBB && (u8)text[2] == 0xBF) {
-        text += 3;
-        len -= 3;
+    IniDoc d = {};
+    if (ini_parse_ex(&d, text, len, &INI_DIALECT)) {     // out of memory: the defaults stay
+        ParseState st = {};
+        st.c = c;
+        for (u32 sec = 0; sec < d.sections.count; ++sec) {
+            end_section(&st);
+            st.section = section_of(&d, sec);
+            const IniSection* s = &d.sections.data[sec];
+            for (u32 e = s->first; e < s->first + s->count; ++e) parse_entry(&st, &d, e);
+        }
+        end_section(&st);
     }
-    ParseState st = {};
-    st.c = c;
-    u64 start = 0;
-    for (u64 i = 0; i <= len; ++i) {
-        if (i < len && text[i] != '\n') continue;
-        u64 n = i - start;
-        if (n > VALUE_MAX) n = VALUE_MAX;     // absurdly long lines are cut (values are bounded anyway)
-        parse_line(&st, Span{ text + start, (u32)n });
-        start = i + 1;
-    }
-    end_section(&st);
+    ini_free(&d);
 }
 
 // ---- writing ---------------------------------------------------------------------------------------------------
 
-static bool put(Vec<char>* out, const char* s) { return vec_append(out, s, (u32)strlen(s)); }
-
 static bool put_span(Vec<char>* out, const char* s, u32 n) { return vec_append(out, s, n); }
 
-// True when a plain value would not read back verbatim without quotes.
-static bool needs_quotes(const char* v) {
-    const u32 n = (u32)strlen(v);
-    if (!n) return false;
-    if (is_ws(v[0]) || is_ws(v[n - 1]) || v[0] == '"') return true;
-    for (u32 i = 1; i < n; ++i)
-        if ((v[i] == ';' || v[i] == '#') && is_ws(v[i - 1])) return true;
-    return false;
-}
-
-// Key=value line; line breaks inside the value become spaces (values are single-line).
-static bool put_kv(Vec<char>* out, const char* key, const char* v, bool verbatim) {
-    bool ok = put(out, key) && put(out, "=");
-    const bool quote = !verbatim && needs_quotes(v);
-    if (quote) ok = ok && put(out, "\"");
-    for (const char* p = v; *p; ++p) {
-        const char ch = *p == '\r' || *p == '\n' ? ' ' : *p;
-        ok = ok && put_span(out, &ch, 1);
-    }
-    if (quote) ok = ok && put(out, "\"");
-    return ok && put(out, "\r\n");
-}
+static bool put_kv(Vec<char>* out, const char* key, const char* v) { return ini_put_ex(out, key, v, INI_WRITE_FLAGS); }
 
 static bool put_env(Vec<char>* out, const char* env) {
-    bool ok = put(out, "Env=");
+    bool ok = put_span(out, "Env=", 4);
     bool first = true;
     const char* p = env;
     while (*p) {
@@ -315,13 +251,13 @@ static bool put_env(Vec<char>* out, const char* env) {
         while (*e && *e != '\n') ++e;
         Span line = trim(Span{ p, (u32)(e - p) });
         if (line.n) {
-            if (!first) ok = ok && put(out, ";");
+            if (!first) ok = ok && put_span(out, ";", 1);
             ok = ok && put_span(out, line.p, line.n);
             first = false;
         }
         p = *e ? e + 1 : e;
     }
-    return ok && put(out, "\r\n");
+    return ok && put_span(out, "\r\n", 2);
 }
 
 // Shortest decimal that reads back as the same f32.
@@ -335,44 +271,44 @@ static void format_float(f32 f, char* buf, u32 cap) {
 bool config_write(const Config* c, Vec<char>* out) {
     static const char* const CLOSE_NAMES[] = { "always", "clean", "never" };
     char num[64];
-    bool ok = put(out, "[General]\r\n");
-    ok = ok && put_kv(out, "DefaultProfile", c->default_profile, false);
-    ok = ok && put_kv(out, "DefaultAdmin", c->default_admin ? "1" : "0", false);
-    ok = ok && put_kv(out, "DefaultDir", c->default_dir, false);
+    bool ok = ini_put_section(out, "General");
+    ok = ok && put_kv(out, "DefaultProfile", c->default_profile);
+    ok = ok && put_kv(out, "DefaultAdmin", c->default_admin ? "1" : "0");
+    ok = ok && put_kv(out, "DefaultDir", c->default_dir);
     snprintf(num, sizeof(num), "%u", c->scrollback);
-    ok = ok && put_kv(out, "Scrollback", num, false);
+    ok = ok && put_kv(out, "Scrollback", num);
     format_float(c->font_size, num, sizeof(num));
-    ok = ok && put_kv(out, "FontSize", num, false);
+    ok = ok && put_kv(out, "FontSize", num);
     snprintf(num, sizeof(num), "%.2f", (f64)c->ui_scale);
-    ok = ok && put_kv(out, "UiScale", num, false);
-    ok = ok && put_kv(out, "Scheme", c->scheme, false);
-    ok = ok && put_kv(out, "Theme", c->theme, false);
-    ok = ok && put_kv(out, "CopyOnSelect", c->copy_on_select ? "1" : "0", false);
-    ok = ok && put_kv(out, "WarnPaste", c->warn_paste ? "1" : "0", false);
-    ok = ok && put_kv(out, "CloseOnExit", CLOSE_NAMES[c->close_on_exit <= CLOSE_NEVER ? c->close_on_exit : CLOSE_CLEAN], false);
+    ok = ok && put_kv(out, "UiScale", num);
+    ok = ok && put_kv(out, "Scheme", c->scheme);
+    ok = ok && put_kv(out, "Theme", c->theme);
+    ok = ok && put_kv(out, "CopyOnSelect", c->copy_on_select ? "1" : "0");
+    ok = ok && put_kv(out, "WarnPaste", c->warn_paste ? "1" : "0");
+    ok = ok && put_kv(out, "CloseOnExit", CLOSE_NAMES[c->close_on_exit <= CLOSE_NEVER ? c->close_on_exit : CLOSE_CLEAN]);
     if (c->has_placement) {
         snprintf(num, sizeof(num), "%d,%d,%d,%d,%d", c->win_x, c->win_y, c->win_w, c->win_h, c->maximized ? 1 : 0);
-        ok = ok && put_kv(out, "Window", num, false);
+        ok = ok && put_kv(out, "Window", num);
     }
     for (u32 i = 0; i < c->bookmark_count && i < BOOKMARK_MAX; ++i) {
         const Bookmark* b = &c->bookmarks[i];
-        ok = ok && put(out, "\r\n[Bookmark]\r\n");
-        ok = ok && put_kv(out, "Name", b->name, false);
-        ok = ok && put_kv(out, "Path", b->path, false);
+        ok = ok && ini_put_section(out, "Bookmark");
+        ok = ok && put_kv(out, "Name", b->name);
+        ok = ok && put_kv(out, "Path", b->path);
     }
     for (u32 i = 0; i < c->custom_count && i < CUSTOM_PROFILE_MAX; ++i) {
         const CustomProfile* p = &c->customs[i];
-        ok = ok && put(out, "\r\n[Profile]\r\n");
-        ok = ok && put_kv(out, "Name", p->name, false);
-        ok = ok && put_kv(out, "Command", p->cmdline, true);
+        ok = ok && ini_put_section(out, "Profile");
+        ok = ok && put_kv(out, "Name", p->name);
+        ok = ok && ini_put_verbatim(out, "Command", p->cmdline);
         if (p->env[0]) ok = ok && put_env(out, p->env);
     }
     for (u32 i = 0; i < c->startup_count && i < STARTUP_TAB_MAX; ++i) {
         const StartupTab* s = &c->startup_tabs[i];
-        ok = ok && put(out, "\r\n[StartupTab]\r\n");
-        ok = ok && put_kv(out, "Profile", s->profile, false);
-        ok = ok && put_kv(out, "Admin", s->admin ? "1" : "0", false);
-        ok = ok && put_kv(out, "Dir", s->dir, false);
+        ok = ok && ini_put_section(out, "StartupTab");
+        ok = ok && put_kv(out, "Profile", s->profile);
+        ok = ok && put_kv(out, "Admin", s->admin ? "1" : "0");
+        ok = ok && put_kv(out, "Dir", s->dir);
     }
     // NUL-terminate without counting it.
     ok = ok && vec_push(out, '\0');

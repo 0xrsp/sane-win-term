@@ -5,7 +5,7 @@
 #include "ui/settings_ui.h"
 #include "ui/tabs.h"
 #include "ui/term_view.h"
-#include "core/str.h"
+#include "zc/str.h"
 #include "term/input.h"
 #include <windows.h>
 #include <stdio.h>

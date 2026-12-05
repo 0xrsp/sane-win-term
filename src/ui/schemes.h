@@ -1,6 +1,6 @@
 #pragma once
 // Terminal color schemes: one static table (schemes.cpp). Owner: agent E (view + input).
-#include "core/types.h"
+#include "zc/types.h"
 
 namespace sane {
 

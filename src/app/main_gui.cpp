@@ -4,9 +4,15 @@
 // src/app/main_gui.cpp.
 #include "sane_term.h"
 #include "app/titlebar.h"
-#include "core/hardening.h"
-#include "core/str.h"
-#include "core/timer.h"
+#include "zc/appdirs.h"
+#include "zc/capture.h"
+#include "zc/gfx.h"
+#include "zc/harden.h"
+#include "zc/placement.h"
+#include "zc/str.h"
+#include "zc/timer.h"
+#include "zc/wake.h"
+#include "zc/win_style.h"
 #include "ui/host.h"
 #include "ui/hotkeys.h"
 #include "ui/newtab_ui.h"
@@ -19,31 +25,16 @@
 #include "imgui_impl_win32.h"
 #include "pty/pty.h"
 #include <windows.h>
+#include <objbase.h>
 #include <shellapi.h>
-#include <shlobj.h>
-#include <wincodec.h>
-#include <d3d11.h>
-#include <dxgi.h>
-#include <dwmapi.h>
-#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <atomic>
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 
 namespace sane {
 
 namespace {
-struct Gfx {
-    ID3D11Device* device;
-    ID3D11DeviceContext* ctx;
-    IDXGISwapChain* swapchain;
-    ID3D11RenderTargetView* rtv;
-    UINT resize_w, resize_h;
-    bool occluded;
-};
-
 // Dev flags (DESIGN.md §9).
 struct DevFlags {
     bool scripted;              // --shot / --exit-after: don't take focus, ignore real input
@@ -64,14 +55,11 @@ struct DevFlags {
 };
 }  // namespace
 
-constexpr UINT WM_APP_WAKE = WM_APP + 1;
-
 static Gfx s_gfx;
 static HWND s_hwnd;
 static f32 s_dpi_scale = 1.0f;
 static bool s_dpi_changed;
-static std::atomic<bool> s_wake_posted;
-static f64 s_wake_at;               // next redraw request, 0 = none
+static WindowIcons s_icons;
 static bool s_quit;
 static bool s_elevated;             // this process runs as administrator
 
@@ -93,105 +81,24 @@ static f32 chrome_scale() { return s_dpi_scale * ui_zoom(); }
 
 // ---- host callbacks (sane_term.h: Host) ----------------------------------------------------------------
 
-static void host_wake() {
-    if (!s_wake_posted.exchange(true) && s_hwnd) PostMessageW(s_hwnd, WM_APP_WAKE, 0, 0);
-}
-
-static void host_wake_in(f64 seconds) {
-    if (seconds < 0.0) seconds = 0.0;
-    const f64 at = timer_now() + seconds;
-    if (s_wake_at == 0.0 || at < s_wake_at) s_wake_at = at;
-}
-
 static f32 host_dpi_scale() { return s_dpi_scale; }
 static bool host_window_active() { return s_hwnd && (GetForegroundWindow() == s_hwnd || s_dev.look_active); }
 
 // The last tab closed: the window closes after the current frame.
 static void host_quit() {
     s_quit = true;
-    host_wake();
-}
-
-// ---- D3D11 ---------------------------------------------------------------------------------------------
-
-static void create_rtv() {
-    ID3D11Texture2D* back = nullptr;
-    if (FAILED(s_gfx.swapchain->GetBuffer(0, IID_PPV_ARGS(&back))) || !back) return;
-    s_gfx.device->CreateRenderTargetView(back, nullptr, &s_gfx.rtv);
-    back->Release();
-}
-
-static void release_rtv() {
-    if (s_gfx.rtv) { s_gfx.rtv->Release(); s_gfx.rtv = nullptr; }
-}
-
-static bool create_device(HWND hwnd) {
-    DXGI_SWAP_CHAIN_DESC sd = {};
-    sd.BufferCount = 2;
-    sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-    sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-    sd.OutputWindow = hwnd;
-    sd.SampleDesc.Count = 1;
-    sd.Windowed = TRUE;
-    sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
-    const D3D_FEATURE_LEVEL levels[] = { D3D_FEATURE_LEVEL_11_0 };
-    HRESULT hr = D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, levels, 1, D3D11_SDK_VERSION,
-                                               &sd, &s_gfx.swapchain, &s_gfx.device, nullptr, &s_gfx.ctx);
-    if (hr == DXGI_ERROR_UNSUPPORTED)
-        hr = D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, levels, 1, D3D11_SDK_VERSION, &sd,
-                                           &s_gfx.swapchain, &s_gfx.device, nullptr, &s_gfx.ctx);
-    if (FAILED(hr)) return false;
-    create_rtv();
-    return true;
-}
-
-static void destroy_device() {
-    release_rtv();
-    if (s_gfx.swapchain) s_gfx.swapchain->Release();
-    if (s_gfx.ctx) s_gfx.ctx->Release();
-    if (s_gfx.device) s_gfx.device->Release();
-    s_gfx = {};
+    ::app_wake();
 }
 
 // ---- window --------------------------------------------------------------------------------------------
 
-static COLORREF to_colorref(const f32 c[3]) {
-    return RGB((int)(c[0] * 255 + 0.5f), (int)(c[1] * 255 + 0.5f), (int)(c[2] * 255 + 0.5f));
-}
-
-// App icon (gui.rc, tools/gen_icon.py) at the exact size for a DPI: the .ico has pixel-art 16..256 px images, so
-// picking the right one avoids blurry rescaling.
-static HICON load_app_icon(int metric, UINT dpi) {
-    const int px = GetSystemMetricsForDpi(metric, dpi);
-    return (HICON)LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, px, px, 0);
-}
-
-// Window icons for the window's current DPI (after creation and on WM_DPICHANGED); replaces the class defaults.
-static void update_window_icons(HWND hwnd) {
-    static HICON s_icons[2];
-    const int metrics[2] = { SM_CXICON, SM_CXSMICON };
-    const WPARAM kinds[2] = { ICON_BIG, ICON_SMALL };
-    const UINT dpi = GetDpiForWindow(hwnd);
-    for (int i = 0; i < 2; i++) {
-        HICON icon = load_app_icon(metrics[i], dpi);
-        if (!icon) continue;
-        SendMessageW(hwnd, WM_SETICON, kinds[i], (LPARAM)icon);
-        if (s_icons[i]) DestroyIcon(s_icons[i]);
-        s_icons[i] = icon;
-    }
-}
-
 // DWM dark mode (window border, system menu) matching the theme, and the class brush that fills the window before
 // the first frame / while resizing. The caption is ours (titlebar.cpp).
 static void style_window(HWND hwnd) {
-    const BOOL dark = theme_is_dark();
-    DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
     f32 bg[3];
     theme_bg_rgb(bg);
-    if (HBRUSH brush = CreateSolidBrush(to_colorref(bg))) {
-        HBRUSH old = (HBRUSH)SetClassLongPtrW(hwnd, GCLP_HBRBACKGROUND, (LONG_PTR)brush);
-        if (old) DeleteObject(old);
-    }
+    style_title_bar(hwnd, theme_is_dark(), nullptr, nullptr);
+    set_class_background(hwnd, bg);
 }
 
 // "<active tab title> - sane-term", "Administrator: ..." when elevated. Only set when it changed.
@@ -201,179 +108,52 @@ static void update_title() {
     char title[400];
     snprintf(title, sizeof(title), "%s%s%ssane-term", s_elevated ? "Administrator: " : "", tab, tab[0] ? " - " : "");
     wchar_t w[512];
-    wide_from_utf8(w, ARRAY_COUNT(w), title);
+    wide_from_utf8_trunc(w, ARRAY_COUNT(w), title);
     if (wcscmp(w, s_title) != 0) {
         wcsncpy_s(s_title, w, _TRUNCATE);
         SetWindowTextW(s_hwnd, s_title);
     }
 }
 
-// Main window placement → g_config (normal rectangle + maximized).
-static void save_placement() {
-    WINDOWPLACEMENT wp = { sizeof(wp) };
-    if (!s_hwnd || !IsWindow(s_hwnd) || !GetWindowPlacement(s_hwnd, &wp)) return;
-    const RECT& r = wp.rcNormalPosition;
+// Main window placement ⇄ g_config (normal rectangle + maximized).
+static WinPlacement saved_placement() {
+    WinPlacement p = {};
+    p.valid = g_config.has_placement;
+    p.x = g_config.win_x;
+    p.y = g_config.win_y;
+    p.w = g_config.win_w;
+    p.h = g_config.win_h;
+    p.maximized = g_config.maximized;
+    return p;
+}
+
+static void save_window_placement() {
+    WinPlacement p = {};
+    if (!s_hwnd || !save_placement(s_hwnd, &p)) return;
     g_config.has_placement = true;
-    g_config.win_x = r.left;
-    g_config.win_y = r.top;
-    g_config.win_w = r.right - r.left;
-    g_config.win_h = r.bottom - r.top;
-    g_config.maximized = wp.showCmd == SW_SHOWMAXIMIZED || IsZoomed(s_hwnd);
-}
-
-// The saved placement if it is still on a monitor, else a default size centered on the primary work area.
-static bool initial_rect(RECT* r, bool* maximized) {
-    *maximized = false;
-    if (g_config.has_placement && g_config.win_w >= 200 && g_config.win_h >= 150) {
-        const RECT s = { g_config.win_x, g_config.win_y, g_config.win_x + g_config.win_w, g_config.win_y + g_config.win_h };
-        if (MonitorFromRect(&s, MONITOR_DEFAULTTONULL)) {
-            *r = s;
-            *maximized = g_config.maximized;
-            return true;
-        }
-    }
-    RECT work = {};
-    SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
-    int w = (int)(1100 * s_dpi_scale), h = (int)(700 * s_dpi_scale);
-    if (w > (work.right - work.left) * 9 / 10) w = (work.right - work.left) * 9 / 10;
-    if (h > (work.bottom - work.top) * 9 / 10) h = (work.bottom - work.top) * 9 / 10;
-    r->left = work.left + (work.right - work.left - w) / 2;
-    r->top = work.top + (work.bottom - work.top - h) / 2;
-    r->right = r->left + w;
-    r->bottom = r->top + h;
-    return false;
-}
-
-// Dev (--maximized in a scripted run): the maximized state without activating the window, which SW_SHOWMAXIMIZED
-// would. Same geometry as Windows uses: the work area grown by the frame thickness on every side.
-static void show_maximized_inactive(HWND hwnd) {
-    MONITORINFO mi = { sizeof(mi) };
-    if (!GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi)) return;
-    const UINT dpi = GetDpiForWindow(hwnd);
-    const int f = GetSystemMetricsForDpi(SM_CXFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
-    const RECT& w = mi.rcWork;
-    SetWindowLongPtrW(hwnd, GWL_STYLE, GetWindowLongPtrW(hwnd, GWL_STYLE) | WS_MAXIMIZE);
-    SetWindowPos(hwnd, nullptr, w.left - f, w.top - f, w.right - w.left + 2 * f, w.bottom - w.top + 2 * f,
-                 SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-}
-
-// Dev: PNG of the app window only (PrintWindow, never the screen).
-static bool capture_window_png(HWND hwnd, const wchar_t* path) {
-    RECT rc;
-    GetClientRect(hwnd, &rc);
-    const int w = rc.right - rc.left, h = rc.bottom - rc.top;
-    if (w <= 0 || h <= 0) return false;
-    HDC wdc = GetDC(hwnd);
-    HDC mdc = CreateCompatibleDC(wdc);
-    BITMAPINFO bi = {};
-    bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
-    bi.bmiHeader.biWidth = w;
-    bi.bmiHeader.biHeight = -h;
-    bi.bmiHeader.biPlanes = 1;
-    bi.bmiHeader.biBitCount = 32;
-    void* bits = nullptr;
-    HBITMAP bmp = CreateDIBSection(wdc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
-    HGDIOBJ old = SelectObject(mdc, bmp);
-    const BOOL ok = PrintWindow(hwnd, mdc, PW_CLIENTONLY | 2 /* PW_RENDERFULLCONTENT */);
-    SelectObject(mdc, old);
-    bool saved = false;
-    if (ok && bits) {
-        IWICImagingFactory* f = nullptr;
-        IWICStream* st = nullptr;
-        IWICBitmapEncoder* enc = nullptr;
-        IWICBitmapFrameEncode* frame = nullptr;
-        if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&f))) &&
-            SUCCEEDED(f->CreateStream(&st)) && SUCCEEDED(st->InitializeFromFilename(path, GENERIC_WRITE)) &&
-            SUCCEEDED(f->CreateEncoder(GUID_ContainerFormatPng, nullptr, &enc)) && SUCCEEDED(enc->Initialize(st, WICBitmapEncoderNoCache)) &&
-            SUCCEEDED(enc->CreateNewFrame(&frame, nullptr)) && SUCCEEDED(frame->Initialize(nullptr)) &&
-            SUCCEEDED(frame->SetSize((UINT)w, (UINT)h))) {
-            // PrintWindow leaves alpha undefined: make it opaque and write BGRA (PNG's native 32-bit format).
-            for (int i = 0; i < w * h; ++i) ((u8*)bits)[i * 4 + 3] = 0xFF;
-            WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppBGRA;
-            saved = SUCCEEDED(frame->SetPixelFormat(&fmt)) && IsEqualGUID(fmt, GUID_WICPixelFormat32bppBGRA) &&
-                    SUCCEEDED(frame->WritePixels((UINT)h, (UINT)w * 4, (UINT)(w * h * 4), (BYTE*)bits)) && SUCCEEDED(frame->Commit()) &&
-                    SUCCEEDED(enc->Commit());
-        }
-        if (frame) frame->Release();
-        if (enc) enc->Release();
-        if (st) st->Release();
-        if (f) f->Release();
-    }
-    DeleteObject(bmp);
-    DeleteDC(mdc);
-    ReleaseDC(hwnd, wdc);
-    return saved;
+    g_config.win_x = p.x;
+    g_config.win_y = p.y;
+    g_config.win_w = p.w;
+    g_config.win_h = p.h;
+    g_config.maximized = p.maximized;
 }
 
 // ---- input ---------------------------------------------------------------------------------------------
-
-static bool is_user_input(UINT msg) {
-    return (msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST) || (msg >= WM_KEYFIRST && msg <= WM_KEYLAST) || msg == WM_MOUSELEAVE ||
-           msg == WM_NCMOUSEMOVE || msg == WM_SETFOCUS || msg == WM_KILLFOCUS || msg == WM_INPUTLANGCHANGE;
-}
-
-// ImGui_ImplWin32_ProcessKeyEventsWorkarounds() only reconciles Left/Right Shift and Win. Release any modifier ImGui
-// still considers down when Win32 reports it physically up, so a missed WM_KEYUP (global hotkeys, modal loops) can't
-// leave Ctrl / Shift / Alt stuck.
-static void sync_modifier_keys() {
-    if (s_dev.scripted) return;
-    ImGuiIO& io = ImGui::GetIO();
-    auto down = [](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; };
-    const bool lctrl = down(VK_LCONTROL), rctrl = down(VK_RCONTROL), ctrl = lctrl || rctrl || down(VK_CONTROL);
-    const bool lshift = down(VK_LSHIFT), rshift = down(VK_RSHIFT), shift = lshift || rshift || down(VK_SHIFT);
-    const bool lalt = down(VK_LMENU), ralt = down(VK_RMENU), alt = lalt || ralt || down(VK_MENU);
-    const bool lwin = down(VK_LWIN), rwin = down(VK_RWIN), super = lwin || rwin;
-    if (ImGui::IsKeyDown(ImGuiKey_LeftCtrl) && !lctrl) io.AddKeyEvent(ImGuiKey_LeftCtrl, false);
-    if (ImGui::IsKeyDown(ImGuiKey_RightCtrl) && !rctrl) io.AddKeyEvent(ImGuiKey_RightCtrl, false);
-    if (ImGui::IsKeyDown(ImGuiKey_LeftShift) && !lshift) io.AddKeyEvent(ImGuiKey_LeftShift, false);
-    if (ImGui::IsKeyDown(ImGuiKey_RightShift) && !rshift) io.AddKeyEvent(ImGuiKey_RightShift, false);
-    if (ImGui::IsKeyDown(ImGuiKey_LeftAlt) && !lalt) io.AddKeyEvent(ImGuiKey_LeftAlt, false);
-    if (ImGui::IsKeyDown(ImGuiKey_RightAlt) && !ralt) io.AddKeyEvent(ImGuiKey_RightAlt, false);
-    if (ImGui::IsKeyDown(ImGuiKey_LeftSuper) && !lwin) io.AddKeyEvent(ImGuiKey_LeftSuper, false);
-    if (ImGui::IsKeyDown(ImGuiKey_RightSuper) && !rwin) io.AddKeyEvent(ImGuiKey_RightSuper, false);
-    if (io.KeyCtrl && !ctrl) io.AddKeyEvent(ImGuiMod_Ctrl, false);
-    if (io.KeyShift && !shift) io.AddKeyEvent(ImGuiMod_Shift, false);
-    if (io.KeyAlt && !alt) io.AddKeyEvent(ImGuiMod_Alt, false);
-    if (io.KeySuper && !super) io.AddKeyEvent(ImGuiMod_Super, false);
-}
-
-// WM_DPICHANGED's suggested rect when it looks sane (lp 0: not to be trusted), else the current rect scaled; null
-// when maximized (Windows places it).
-static const RECT* dpi_suggested_rect(HWND hwnd, LPARAM lp, f32 old_scale, f32 new_scale, RECT* own) {
-    if (lp) {
-        const RECT* r = (const RECT*)lp;
-        const LONG w = r->right - r->left, h = r->bottom - r->top;
-        if (w > 0 && h > 0 && w < 65536 && h < 65536 && MonitorFromRect(r, MONITOR_DEFAULTTONULL)) return r;
-    }
-    if (IsZoomed(hwnd) || !GetWindowRect(hwnd, own) || old_scale <= 0.0f) return nullptr;
-    const f32 k = new_scale / old_scale;
-    own->right = own->left + (LONG)((f32)(own->right - own->left) * k + 0.5f);
-    own->bottom = own->top + (LONG)((f32)(own->bottom - own->top) * k + 0.5f);
-    return own;
-}
 
 // Inside the library's input-trust wrapper (sane::wnd_proc, which also replaces an untrusted mouse move's position).
 static intptr_t wnd_proc_inner(void* hwnd_, uint32_t msg, uintptr_t wp, intptr_t lp) {
     const HWND hwnd = (HWND)hwnd_;
     if (s_dev.scripted && is_user_input(msg)) return DefWindowProcW(hwnd, msg, wp, lp);
     // Ctrl+wheel zooms the terminal font instead of scrolling (before ImGui sees the wheel).
-    if (msg == WM_MOUSEWHEEL && (GET_KEYSTATE_WPARAM(wp) & MK_CONTROL)) {
-        zoom_font(GET_WHEEL_DELTA_WPARAM(wp) > 0 ? 1 : -1);
+    if (const i32 steps = win_ctrl_wheel_steps(msg, wp)) {
+        zoom_font(steps);
         return 0;
     }
     if (msg == WM_KILLFOCUS && ImGui::GetCurrentContext()) {
-        // Clear held keys / buttons right away (modal dialogs and focus bounces otherwise leave Ctrl stuck).
-        ImGuiIO& io = ImGui::GetIO();
-        io.ClearEventsQueue();
-        io.ClearInputKeys();
-        io.ClearInputMouse();
+        win_clear_imgui_input();    // modal dialogs and focus bounces otherwise leave Ctrl stuck
         focus_lost();
     }
-    if ((msg == WM_MOUSEWHEEL || msg == WM_MOUSEHWHEEL) && ImGui::GetCurrentContext()) {
-        POINT pt = { (int)(short)LOWORD(lp), (int)(short)HIWORD(lp) };
-        ScreenToClient(hwnd, &pt);
-        ImGui::GetIO().AddMousePosEvent((f32)pt.x, (f32)pt.y);
-    }
+    win_wheel_mouse_pos(hwnd, msg, lp);
     if (ImGui_ImplWin32_WndProcHandler(hwnd, msg, wp, lp)) return true;
     // Frame + caption (titlebar.cpp). ImGui's handler above already saw WM_NCMOUSEMOVE (mouse position, leave
     // tracking); caption clicks never reach ImGui (it handles no WM_NC*BUTTON* messages).
@@ -382,38 +162,27 @@ static intptr_t wnd_proc_inner(void* hwnd_, uint32_t msg, uintptr_t wp, intptr_t
         case WM_APP_WAKE:
             return 0;
         case WM_SIZE:
-            if (wp != SIZE_MINIMIZED) { s_gfx.resize_w = LOWORD(lp); s_gfx.resize_h = HIWORD(lp); }
+            gfx_on_size(&s_gfx, wp, lp);
             return 0;
-        case WM_GETMINMAXINFO: {
-            MINMAXINFO* mmi = (MINMAXINFO*)lp;
-            mmi->ptMinTrackSize.x = (LONG)(360 * chrome_scale());     // the title row: tabs, +, gear, caption buttons
-            mmi->ptMinTrackSize.y = (LONG)(200 * chrome_scale());
+        case WM_GETMINMAXINFO:
+            win_min_track_size(lp, 360, 200, chrome_scale());     // the title row: tabs, +, gear, caption buttons
             return 0;
-        }
-        case WM_DPICHANGED: {
-            // Sent by the system from this thread (a posted copy is dropped in the loop). A copy sent from another
+        case WM_DPICHANGED:
+            // Sent by the system from this thread (a posted copy is dropped in the loop); a copy sent from another
             // thread / process is answered from the window's real DPI and rect, never from wp / lp.
-            const bool foreign = (InSendMessageEx(nullptr) & ISMEX_SEND) != 0;
-            UINT dpi = foreign ? 0 : HIWORD(wp);
-            if (dpi < 48 || dpi > 960) dpi = GetDpiForWindow(hwnd);
-            const f32 old_scale = s_dpi_scale;
-            s_dpi_scale = dpi / 96.0f;
+            s_dpi_scale = win_dpi_changed(hwnd, wp, lp, s_dpi_scale);
             s_dpi_changed = true;
-            RECT own;
-            if (const RECT* r = dpi_suggested_rect(hwnd, foreign ? 0 : lp, old_scale, s_dpi_scale, &own))
-                SetWindowPos(hwnd, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
-            update_window_icons(hwnd);
+            update_window_icons(hwnd, &s_icons, nullptr, MAKEINTRESOURCEW(1));
             return 0;
-        }
         case WM_SETTINGCHANGE:
-            if (lp && wcscmp((const wchar_t*)lp, L"ImmersiveColorSet") == 0) theme_system_changed();
+            if (win_is_theme_change(msg, lp)) theme_system_changed();
             break;
         case WM_SYSCOMMAND:
             // Alt alone / F10 must not enter the (nonexistent) menu bar; Alt+Space still opens the window menu.
-            if ((wp & 0xfff0) == SC_KEYMENU && lp != L' ') return 0;
+            if (win_suppress_keymenu(wp, lp)) return 0;
             break;
         case WM_CLOSE:
-            save_placement();
+            save_window_placement();
             break;
         case WM_DESTROY:
             PostQuitMessage(0);
@@ -466,9 +235,9 @@ static void draw_frame() {
         s_dev.open[0] = 0;
         s_dev.settle = 8;       // auto-sized windows / children take a few frames to appear and fit
     } else if (s_dev.open[0]) {
-        host_wake_in(0.05);     // the loop sleeps when idle
+        ::app_wake_in(0.05);    // the loop sleeps when idle
     }
-    if (s_dev.settle && --s_dev.settle) host_wake_in(0.02);
+    if (s_dev.settle && --s_dev.settle) ::app_wake_in(0.02);
     titlebar_end_frame(s_main_window);
     end_frame();
 }
@@ -517,8 +286,6 @@ static void tick_timers(f64 now, bool occluded) {
     }
     if (s_dev.exit_at != 0.0 && now >= s_dev.exit_at && (s_dev.shot_at == 0.0 || s_dev.shot_at > now || occluded)) s_quit = true;
 }
-
-static f64 earliest(f64 a, f64 b) { return a == 0.0 ? b : b == 0.0 ? a : (a < b ? a : b); }
 
 // ---- entry ---------------------------------------------------------------------------------------------
 
@@ -592,7 +359,7 @@ static const wchar_t* parse_args(int argc, wchar_t** argv, StartArgs* st) {
             else if (!full_path(argv[i], s_ini_path, ARRAY_COUNT(s_ini_path))) return L"--ini: invalid or too long path.";
         } else if (!wcscmp(a, L"--type") && has_value) {
             char text[sizeof(s_dev.type_text)];
-            utf8_from_wide(text, sizeof(text), argv[++i]);
+            utf8_from_wide_trunc(text, sizeof(text), argv[++i]);
             decode_type_text(text);
         } else if (!wcscmp(a, L"--shot") && has_value) {
             if (!full_path(argv[++i], s_dev.shot_path, ARRAY_COUNT(s_dev.shot_path))) return L"--shot: invalid or too long path.";
@@ -603,7 +370,7 @@ static const wchar_t* parse_args(int argc, wchar_t** argv, StartArgs* st) {
             exit_after = ms_arg(argv[++i]);
             if (exit_after == 0.0) exit_after = 0.001;
         } else if (!wcscmp(a, L"--profile") && has_value) {
-            utf8_from_wide(st->profile, sizeof(st->profile), argv[++i]);
+            utf8_from_wide_trunc(st->profile, sizeof(st->profile), argv[++i]);
         } else if (!wcscmp(a, L"--admin")) {
             st->admin = st->admin_given = true;
         } else if (!wcscmp(a, L"--dir") && has_value) {
@@ -614,13 +381,13 @@ static const wchar_t* parse_args(int argc, wchar_t** argv, StartArgs* st) {
                 if (!full_path(d, full, ARRAY_COUNT(full))) return L"--dir: invalid or too long path.";
                 d = full;
             }
-            utf8_from_wide(st->dir, sizeof(st->dir), d);
+            if (!utf8_from_wide(st->dir, sizeof(st->dir), d)) return L"--dir: invalid or too long path.";
         } else if (!wcscmp(a, L"--open") && has_value) {
-            utf8_from_wide(s_dev.open, sizeof(s_dev.open), argv[++i]);
+            utf8_from_wide_trunc(s_dev.open, sizeof(s_dev.open), argv[++i]);
         } else if (!wcscmp(a, L"--maximized")) {
             s_dev.maximized = true;
         } else if (!wcscmp(a, L"--theme") && has_value) {
-            utf8_from_wide(s_dev.theme, sizeof(s_dev.theme), argv[++i]);
+            utf8_from_wide_trunc(s_dev.theme, sizeof(s_dev.theme), argv[++i]);
         } else if (!wcscmp(a, L"--tabs") && has_value) {
             const int n = _wtoi(argv[++i]);
             s_dev.extra_tabs = n > 0 ? (u32)(n < (int)TAB_MAX ? n : (int)TAB_MAX) : 0;
@@ -643,11 +410,11 @@ static const wchar_t* parse_args(int argc, wchar_t** argv, StartArgs* st) {
 // program name would otherwise be searched there, and tabs without a valid directory would start there. The GUI:
 // the user's profile folder, else System32. (The broker: System32, broker_main.)
 static void set_safe_cwd() {
-    PWSTR home = nullptr;
-    static const GUID PROFILE = { 0x5E6C858F, 0x0E22, 0x4760, { 0x9A, 0xFE, 0xEA, 0x33, 0x17, 0xB6, 0x71, 0x73 } };    // FOLDERID_Profile
-    const bool ok = SUCCEEDED(SHGetKnownFolderPath(PROFILE, KF_FLAG_DEFAULT, nullptr, &home)) && home && SetCurrentDirectoryW(home);
-    CoTaskMemFree(home);
-    if (ok) return;
+    char home8[PATH_CAP];
+    wchar_t home[PATH_CAP];
+    if (known_folder(KNOWN_PROFILE, home8, sizeof(home8)) && wide_from_utf8(home, ARRAY_COUNT(home), home8) &&
+        SetCurrentDirectoryW(home))
+        return;
     wchar_t dir[MAX_PATH];
     const UINT n = GetSystemDirectoryW(dir, ARRAY_COUNT(dir));
     if (n > 0 && n < ARRAY_COUNT(dir)) SetCurrentDirectoryW(dir);
@@ -673,8 +440,8 @@ static int gui_main(HINSTANCE inst) {
 
     // Settings: --ini <file> | none, else the default location. The library owns them from here.
     Host host = {};
-    host.wake = host_wake;
-    host.wake_in = host_wake_in;
+    host.wake = ::app_wake;
+    host.wake_in = ::app_wake_in;
     host.dpi_scale = host_dpi_scale;
     host.window_active = host_window_active;
     host.tabs_empty = host_quit;
@@ -704,35 +471,28 @@ static int gui_main(HINSTANCE inst) {
     WNDCLASSEXW wc = { sizeof(wc), CS_CLASSDC, main_wnd_proc, 0, 0, inst, nullptr, LoadCursorW(nullptr, IDC_ARROW),
                        CreateSolidBrush(to_colorref(bg)), nullptr, L"sane-term", nullptr };
     const UINT class_dpi = (UINT)(s_dpi_scale * 96.0f + 0.5f);
-    wc.hIcon = load_app_icon(SM_CXICON, class_dpi);
-    wc.hIconSm = load_app_icon(SM_CXSMICON, class_dpi);
+    wc.hIcon = (HICON)load_app_icon(nullptr, MAKEINTRESOURCEW(1), SM_CXICON, class_dpi);
+    wc.hIconSm = (HICON)load_app_icon(nullptr, MAKEINTRESOURCEW(1), SM_CXSMICON, class_dpi);
     RegisterClassExW(&wc);
-    RECT rect;
+    WinRect rect;
     bool maximized = false;
-    const bool use_placement = initial_rect(&rect, &maximized);
+    PlacementOptions placement;
+    placement.default_w = 1100;
+    placement.default_h = 700;
+    const WinPlacement saved = saved_placement();
+    const bool use_placement = initial_rect(&saved, &placement, s_dpi_scale, &rect, &maximized);
     s_hwnd = CreateWindowW(wc.lpszClassName, L"sane-term", WS_OVERLAPPEDWINDOW, rect.left, rect.top, rect.right - rect.left,
                            rect.bottom - rect.top, nullptr, nullptr, inst, nullptr);
     set_window(s_hwnd);
-    if (!s_hwnd || !create_device(s_hwnd)) return fail_start(L"Failed to create a Direct3D 11 device.");
-    update_window_icons(s_hwnd);
+    wake_init(s_hwnd);
+    if (!s_hwnd || !create_device(&s_gfx, s_hwnd, 0)) return fail_start(L"Failed to create a Direct3D 11 device.");
+    update_window_icons(s_hwnd, &s_icons, nullptr, MAKEINTRESOURCEW(1));
     style_window(s_hwnd);
     titlebar_init(s_hwnd, s_dev.scripted);
     if (s_dev.maximized) maximized = true;
-    // A scripted run (--shot / --exit-after) doesn't take the focus from the user.
-    if (s_dev.scripted && maximized) {
-        ShowWindow(s_hwnd, SW_SHOWNOACTIVATE);
-        show_maximized_inactive(s_hwnd);
-    } else if (use_placement || maximized) {
-        WINDOWPLACEMENT wp = { sizeof(wp) };
-        GetWindowPlacement(s_hwnd, &wp);
-        if (use_placement) wp.rcNormalPosition = rect;
-        wp.showCmd = s_dev.scripted ? SW_SHOWNOACTIVATE : maximized ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;
-        SetWindowPlacement(s_hwnd, &wp);
-    } else {
-        ShowWindow(s_hwnd, s_dev.scripted ? SW_SHOWNOACTIVATE : SW_SHOWDEFAULT);
-    }
-    if (!s_dev.scripted && !IsIconic(s_hwnd)) SetForegroundWindow(s_hwnd);
-    UpdateWindow(s_hwnd);
+    // A scripted run (--shot / --exit-after) doesn't take the focus from the user (maximized: same geometry, inactive).
+    placement_show(s_hwnd, use_placement ? &rect : nullptr, maximized,
+                   s_dev.scripted ? PLACEMENT_SHOW_NOACTIVATE : PLACEMENT_SHOW_NORMAL);
 
     s_dpi_scale = ImGui_ImplWin32_GetDpiScaleForHwnd(s_hwnd);
     s_dpi_changed = false;
@@ -770,21 +530,20 @@ static int gui_main(HINSTANCE inst) {
                 woke = true;
                 continue;
             }
-            if (msg.message == WM_DPICHANGED) continue;     // only ever sent by the system; a posted one is forged
+            if (win_is_forged_post(msg.message)) continue;     // WM_DPICHANGED is only ever sent by the system
             dispatch_message(&msg);
             last_input = timer_now();
         }
-        s_wake_posted = false;      // output fed after this point posts a new wake-up
+        wake_reset_posted();        // output fed after this point posts a new wake-up
         if (s_quit) break;
         tick();                     // ended tabs, the debounced settings save
         const bool minimized = IsIconic(s_hwnd) != 0;
-        const bool occluded = minimized ||
-                              (s_gfx.occluded && s_gfx.swapchain->Present(0, DXGI_PRESENT_TEST) == DXGI_STATUS_OCCLUDED);
+        const bool occluded = minimized || gfx_occluded(&s_gfx);
         f64 now = timer_now();
         tick_timers(now, occluded);
         if (s_quit) break;
-        if (occluded && s_wake_at != 0.0 && now >= s_wake_at) s_wake_at = 0.0;     // nothing to show
-        const bool redraw_due = (s_wake_at != 0.0 && now >= s_wake_at) || (s_dev.shot_at != 0.0 && now >= s_dev.shot_at);
+        if (occluded) wake_clear_due(now);     // nothing to show
+        const bool redraw_due = wake_due(now) || (s_dev.shot_at != 0.0 && now >= s_dev.shot_at);
         if (occluded || (!woke && !redraw_due && now - last_input > 1.0) || modal_pending()) {
             if (modal_pending() && !occluded) {
                 after_frame();
@@ -792,16 +551,15 @@ static int gui_main(HINSTANCE inst) {
                 continue;
             }
             const f64 save_in = tick_due_in();
-            f64 deadline = earliest(save_in < 0.0 ? 0.0 : now + save_in, earliest(s_dev.exit_at, s_dev.type_at));
-            if (!occluded) deadline = earliest(deadline, earliest(s_wake_at, s_dev.shot_at));
-            DWORD timeout = INFINITE;
-            if (deadline != 0.0) timeout = deadline > now ? (DWORD)ceil((deadline - now) * 1000.0) : 0;
+            f64 deadline = wake_earliest(save_in < 0.0 ? 0.0 : now + save_in, wake_earliest(s_dev.exit_at, s_dev.type_at));
+            if (!occluded) deadline = wake_earliest(deadline, wake_earliest(wake_deadline(), s_dev.shot_at));
+            DWORD timeout = wake_timeout_ms(deadline, now);
             if (occluded && !minimized && timeout > 250) timeout = 250;     // un-occlusion sends no message
             MsgWaitForMultipleObjectsEx(0, nullptr, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
             continue;
         }
 
-        if (s_wake_at != 0.0 && now >= s_wake_at) s_wake_at = 0.0;
+        wake_clear_due(now);
         s_gfx.occluded = false;
         // DPI, theme or interface zoom changed: rebuild the style between frames.
         if (s_dpi_changed || theme_take_change() || chrome_scale() != theme_scale()) {
@@ -809,24 +567,18 @@ static int gui_main(HINSTANCE inst) {
             style_window(s_hwnd);
             s_dpi_changed = false;
         }
-        if (s_gfx.resize_w && s_gfx.resize_h) {
-            release_rtv();
-            s_gfx.swapchain->ResizeBuffers(0, s_gfx.resize_w, s_gfx.resize_h, DXGI_FORMAT_UNKNOWN, 0);
-            s_gfx.resize_w = s_gfx.resize_h = 0;
-            create_rtv();
-        }
+        gfx_apply_resize(&s_gfx);
         ImGui_ImplDX11_NewFrame();
         ImGui_ImplWin32_NewFrame();
-        sync_modifier_keys();
+        if (!s_dev.scripted) sync_modifier_keys();
         new_frame();
         draw_frame();
         ImGui::Render();
         f32 clear[4] = { 0, 0, 0, 1 };
         theme_bg_rgb(clear);
-        s_gfx.ctx->OMSetRenderTargets(1, &s_gfx.rtv, nullptr);
-        s_gfx.ctx->ClearRenderTargetView(s_gfx.rtv, clear);
+        gfx_clear(&s_gfx, clear);
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
-        s_gfx.occluded = s_gfx.swapchain->Present(1, 0) == DXGI_STATUS_OCCLUDED;
+        gfx_present(&s_gfx);
         update_title();
         if (s_dev.shot_at != 0.0 && timer_now() >= s_dev.shot_at) {
             capture_window_png(s_hwnd, s_dev.shot_path);
@@ -840,16 +592,17 @@ static int gui_main(HINSTANCE inst) {
     }
 
     if (IsWindow(s_hwnd)) {
-        save_placement();
+        save_window_placement();
         ShowWindow(s_hwnd, SW_HIDE);
     }
     shutdown();             // saves the settings, joins the pty threads before anything they touch goes away
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();
-    destroy_device();
+    destroy_device(&s_gfx);
     if (IsWindow(s_hwnd)) DestroyWindow(s_hwnd);
     s_hwnd = nullptr;
+    window_icons_free(&s_icons);
     UnregisterClassW(wc.lpszClassName, inst);
     CoUninitialize();
     return 0;

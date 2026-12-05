@@ -54,7 +54,9 @@ be triggered by automation) — manual check by the user:
 - Embed into multi-acc-ade (DESIGN.md §13): submodule + `add_subdirectory`, replace its terminal panel
   (`terminal_open` → `sane::open_command` / `open_profile`, its `APP_MSG_HOOK` → `dispatch_message`,
   `ImGui::NewFrame` → `new_frame`), ship `sane-term-broker.exe` next to Overseer.exe. Open decisions (settings file,
-  key routing / hotkey conflicts, strip size, settings page, broker exe): [EMBEDDING.md](EMBEDDING.md).
+  key routing / hotkey conflicts, strip size, settings page, broker exe, libzcomms in both): [EMBEDDING.md](EMBEDDING.md).
+- Bump `third_party/libzcomms` once its local `1a35a84` (term / pty / box_glyphs removed from the library: they live
+  here) is pushed; nothing of ours uses those areas, so it is a plain submodule update.
 
 - De-elevated normal tabs when the GUI itself runs elevated (explorer token + `CreateProcessAsUserW` with the
   pseudoconsole attribute).

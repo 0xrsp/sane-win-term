@@ -1,6 +1,6 @@
 // Config defaults, bookmark helpers, directory resolution. Ini text: config_ini.cpp; file I/O: config_file.cpp.
 #include "config/config.h"
-#include "core/str.h"
+#include "zc/str.h"
 #include <windows.h>
 #include <string.h>
 
@@ -23,7 +23,7 @@ void config_defaults(Config* c) {
 
 // Path → UTF-16 with '/' as '\' and trailing separators dropped (but "C:\" keeps its root backslash).
 static u32 normalized_path(const char* path8, wchar_t* out, u32 cap) {
-    u32 n = wide_from_utf8(out, cap, path8);
+    u32 n = wide_from_utf8_trunc(out, cap, path8);
     for (u32 i = 0; i < n; ++i)
         if (out[i] == L'/') out[i] = L'\\';
     while (n > 0 && out[n - 1] == L'\\' && !(n == 3 && out[1] == L':')) out[--n] = 0;

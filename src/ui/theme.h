@@ -1,7 +1,7 @@
 #pragma once
 // UI theme (DESIGN.md §8): two palettes, Light and Dark ("Follow Windows" picks one), the ImGui style built from
 // them, and the fonts. Custom-drawn widgets (ui_draw.h) read g_pal directly.
-#include "core/types.h"
+#include "zc/types.h"
 #include "imgui.h"
 
 namespace sane {

@@ -1,5 +1,5 @@
 #include "config/config.h"
-#include "core/str.h"
+#include "zc/str.h"
 #include "shell/profiles.h"
 #include "test.h"
 #include <windows.h>
@@ -111,7 +111,7 @@ TEST(test_shell_trusted_sources, "shell: built-ins ignore %ComSpec% / %ProgramFi
     swprintf(p, MAX_PATH, L"%s\\PowerShell\\99\\pwsh.exe", root);
     CHECK(touch(p));
     char root8[MAX_PATH * 3];
-    utf8_from_wide(root8, sizeof(root8), root);
+    utf8_from_wide_trunc(root8, sizeof(root8), root);
     {
         wchar_t comspec[MAX_PATH];
         swprintf(comspec, MAX_PATH, L"%s\\cmd.exe", root);
@@ -146,7 +146,7 @@ TEST(test_shell_trusted_sources, "shell: built-ins ignore %ComSpec% / %ProgramFi
         CHECK(touch(p));
         CHECK(shell_find_on_path("sane-test-tool.exe", found, sizeof(found), &per_user));
         char want[CFG_PATH_MAX];
-        utf8_from_wide(want, sizeof(want), p);
+        utf8_from_wide_trunc(want, sizeof(want), p);
         CHECKF(!strcmp(found, want) && per_user, "found '%s'", found);
         DeleteFileW(p);
     }
@@ -155,7 +155,7 @@ TEST(test_shell_trusted_sources, "shell: built-ins ignore %ComSpec% / %ProgramFi
         CHECK(shell_system_exe("cmd.exe", sys_dir, sizeof(sys_dir)));
         *strrchr(sys_dir, '\\') = 0;
         wchar_t w[MAX_PATH];
-        wide_from_utf8(w, MAX_PATH, sys_dir);
+        wide_from_utf8_trunc(w, MAX_PATH, sys_dir);
         EnvGuard g(L"PATH", w);
         CHECK(shell_find_on_path("cmd.exe", found, sizeof(found), &per_user) && !per_user);
     }
@@ -193,7 +193,7 @@ TEST(test_shell_quote_program, "shell: unquoted program paths with spaces get qu
     swprintf(p, MAX_PATH, L"%s\\My.exe", base);
     CHECK(touch(p));
     char b[MAX_PATH * 3], in[CFG_CMD_MAX], want[CFG_CMD_MAX];
-    utf8_from_wide(b, sizeof(b), base);
+    utf8_from_wide_trunc(b, sizeof(b), base);
 
     snprintf(in, sizeof(in), "%s\\My Tools\\nu.exe -l", b);
     snprintf(want, sizeof(want), "\"%s\\My Tools\\nu.exe\" -l", b);

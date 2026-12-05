@@ -8,8 +8,8 @@
 #include "ui/theme.h"
 #include "ui/ui_draw.h"
 #include "config/config.h"
-#include "core/str.h"
-#include "core/timer.h"
+#include "zc/str.h"
+#include "zc/timer.h"
 #include "imgui.h"
 #include "shell/profiles.h"
 #include <math.h>

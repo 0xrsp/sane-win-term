@@ -1,8 +1,8 @@
 #pragma once
 // Terminal emulator model: VT parser + screen + scrollback (DESIGN.md §4). Pure: no Win32, no threads — the caller
 // serializes access (app/tabs.h: one SRWLOCK per tab). Owner: agent A (term).
-#include "core/types.h"
-#include "core/vec.h"
+#include "zc/types.h"
+#include "zc/vec.h"
 
 // ---- cells ---------------------------------------------------------------------------------------------
 

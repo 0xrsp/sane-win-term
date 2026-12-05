@@ -1,6 +1,6 @@
 #pragma once
 // New-tab menu (shell × admin × directory) and the New Tab dialog (DESIGN.md §8). Owner: agent D (app shell).
-#include "core/types.h"
+#include "zc/types.h"
 
 namespace sane {
 

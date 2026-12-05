@@ -4,7 +4,7 @@
 //           exits, which breaks the output pipe and ends the reader.
 //   writer  sends the queued input, so pty_write never blocks on a child that doesn't read.
 #include "pty/pty_internal.h"
-#include "core/str.h"
+#include "zc/str.h"
 #include <stdlib.h>
 #include <string.h>
 
