@@ -184,6 +184,7 @@ Scheme=campbell
 Theme=system
 CopyOnSelect=0
 CloseOnExit=clean               ; always | clean | never
+CheckForUpdates=1               ; standalone sane-term.exe only
 Window=100,100,1200,750,0
 
 [Bookmark]
@@ -320,7 +321,7 @@ Dir=K:\source                   ; empty = DefaultDir
   the first tab once it runs; `\r`, `\n`, `\e`, `\t` escapes), `--shot <file.png> [--after <ms>]` (PrintWindow of the
   app window only), `--exit-after <ms>`, `--profile <id> [--admin] [--dir <path>]` (initial tab instead of the
   defaults and the start-up list; also the user-facing command line), `--open
-  menu|dialog|settings[-startup|-bookmarks|-profiles|-appearance]|tabmenu|rename` (opens the `+` dropdown, the New
+  menu|dialog|settings[-startup|-bookmarks|-profiles|-appearance|-about]|tabmenu|rename` (opens the `+` dropdown, the New
   tab dialog, a settings page, or the active tab's context menu / rename popup once the start-up tab settled, then
   draws a few more frames so auto-sized windows fit, for screenshots), `--maximized`
   (start maximized; in a scripted run the maximized geometry is applied without activating the window),
@@ -415,6 +416,13 @@ Dir=K:\source                   ; empty = DefaultDir
     `sane-term-broker.exe` shipped next to Overseer.exe (no ADE / CEF code runs elevated); our floating settings
     window for now; new tabs start in the ADE's active project unless the settings name a default directory
     (`Host.work_dir`). Both repositories keep `third_party/libzcomms` on the same commit.
+18. Self-update via `libextupdate` (`third_party/libextupdate`, git submodule): added and linked ONLY in standalone
+    `simpbuild.sb` for `sane-term.exe` (`src/app/update_ui.*`), never into `sane_core` or
+    `sane_term` (`sane_term.sb`; embedding hosts run their own updater and do not initialize the submodule). Version lives in
+    `src/version.h` (used by C++ and the `VERSIONINFO` resources in `gui.rc` / `broker.rc`). `--pty-broker` returns
+    before `extup_init`, so the elevated broker never runs the updater; `winhttp.dll` and `version.dll` are
+    delay-loaded. Settings → About exposes the version, the startup-check toggle (`CheckForUpdates`), skipped tag
+    (`SkipUpdateTag`), and a manual check button through a small `UpdateHook` so `src/ui` stays free of `extupdate`.
 
 ## 11. Implementation notes (Phase 1 interpretations)
 

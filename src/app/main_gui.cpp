@@ -4,6 +4,7 @@
 // src/app/main_gui.cpp.
 #include "sane_term.h"
 #include "app/titlebar.h"
+#include "app/update_ui.h"
 #include "zc/appdirs.h"
 #include "zc/capture.h"
 #include "zc/gfx.h"
@@ -218,6 +219,7 @@ static void draw_frame() {
     ImGui::End();
 
     draw_windows();
+    update_ui_draw();
 
     // Dev: --open <what> once the start-up tab has settled (its shell title sets the tab width, which moves "+"):
     // 1 s after start and at least the third frame (the tab bar has its rects by then).
@@ -230,6 +232,7 @@ static void draw_frame() {
         else if (!strcmp(s_dev.open, "settings-bookmarks")) settings_ui_open(SETTINGS_BOOKMARKS);
         else if (!strcmp(s_dev.open, "settings-profiles")) settings_ui_open(SETTINGS_PROFILES);
         else if (!strcmp(s_dev.open, "settings-appearance")) settings_ui_open(SETTINGS_APPEARANCE);
+        else if (!strcmp(s_dev.open, "settings-about")) settings_ui_open(SETTINGS_ABOUT);
         else if (!strcmp(s_dev.open, "tabmenu")) tabbar_open_context_menu();
         else if (!strcmp(s_dev.open, "rename")) tabbar_open_rename();
         s_dev.open[0] = 0;
@@ -456,6 +459,13 @@ static int gui_main(HINSTANCE inst) {
         theme_take_change();
     }
 
+    // Self-updater (standalone GUI only; --pty-broker already returned above): finish / apply any pending update
+    // before creating the window.
+    if (!update_ui_init(host_quit)) {
+        CoUninitialize();
+        return 0;
+    }
+
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
@@ -513,6 +523,7 @@ static int gui_main(HINSTANCE inst) {
     // Dev (screenshots of the admin marker): only in scripted runs, which ignore input, so the flag is never acted on.
     if (s_dev.scripted && s_dev.fake_admin && s_dev.fake_admin <= tabs_count()) tabs_at(s_dev.fake_admin - 1)->admin = true;
     update_title();
+    update_ui_on_start(s_dev.scripted);
 
     // Frame pacing: frames at vsync while there is user input (and for a second after it, for hover delays and
     // animations); otherwise one frame per wake-up (pty output via WM_APP_WAKE, wake_in deadlines) and sleep in
@@ -580,6 +591,7 @@ static int gui_main(HINSTANCE inst) {
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
         gfx_present(&s_gfx);
         update_title();
+    update_ui_on_start(s_dev.scripted);
         if (s_dev.shot_at != 0.0 && timer_now() >= s_dev.shot_at) {
             capture_window_png(s_hwnd, s_dev.shot_path);
             s_dev.shot_at = 0.0;
@@ -600,11 +612,13 @@ static int gui_main(HINSTANCE inst) {
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();
     destroy_device(&s_gfx);
+    wake_init(nullptr);
     if (IsWindow(s_hwnd)) DestroyWindow(s_hwnd);
     s_hwnd = nullptr;
     window_icons_free(&s_icons);
     UnregisterClassW(wc.lpszClassName, inst);
     CoUninitialize();
+    update_ui_shutdown(s_dev.scripted);
     return 0;
 }
 

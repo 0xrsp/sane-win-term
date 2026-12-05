@@ -18,13 +18,16 @@ import sb/libzcomms.sb base third_party/libzcomms
 # Embeddable terminal library + standalone elevated broker.
 import sane_term.sb base .
 
-# sane-term.exe: the standalone host. GUI-only DLLs load on first use (delay-loaded).
+# libextupdate (git submodule): standalone sane-term.exe only (embedding hosts handle their own updates).
+import sb/libextupdate.sb base third_party/libextupdate
+
+# sane-term.exe: the standalone host. GUI- and updater-only DLLs load on first use (delay-loaded).
 exe sane-term windows
     src src/app/*.cpp src/app/gui.rc
-    use sane_term sane_flags sane_warnings sane_exe_flags
+    use sane_term extupdate sane_flags sane_warnings sane_exe_flags
     syslibs d3d11 dxgi dwmapi windowscodecs delayimp
-    ldflags /MANIFEST:NO /DELAYLOAD:d3d11.dll /DELAYLOAD:dwmapi.dll /DELAYLOAD:d3dcompiler_47.dll
-    rcdeps src/app/app.manifest src/app/sane-term.ico third_party/inter/Inter-Regular.ttf
+    ldflags /MANIFEST:NO /DELAYLOAD:d3d11.dll /DELAYLOAD:dwmapi.dll /DELAYLOAD:d3dcompiler_47.dll /DELAYLOAD:winhttp.dll /DELAYLOAD:version.dll
+    rcdeps src/app/app.manifest src/app/sane-term.ico third_party/inter/Inter-Regular.ttf src/version.h
 
 # Tests (console runner; links the core only). The broker tests start both exes with --pty-broker (non-elevated).
 exe sane-term-tests

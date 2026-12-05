@@ -177,6 +177,10 @@ static void parse_general(Config* c, const char* key, const char* v) {
         if (str_ieq(v, "always")) c->close_on_exit = CLOSE_ALWAYS;
         else if (str_ieq(v, "clean")) c->close_on_exit = CLOSE_CLEAN;
         else if (str_ieq(v, "never")) c->close_on_exit = CLOSE_NEVER;
+    } else if (str_ieq(key, "CheckForUpdates")) {
+        if (ini_parse_bool(v, &b)) c->check_for_updates = b;
+    } else if (str_ieq(key, "SkipUpdateTag")) {
+        str_copy(c->skip_update_tag, sizeof(c->skip_update_tag), v);
     } else if (str_ieq(key, "Window")) {
         parse_window(span_of(v), c);
     }
@@ -286,6 +290,8 @@ bool config_write(const Config* c, Vec<char>* out) {
     ok = ok && put_kv(out, "CopyOnSelect", c->copy_on_select ? "1" : "0");
     ok = ok && put_kv(out, "WarnPaste", c->warn_paste ? "1" : "0");
     ok = ok && put_kv(out, "CloseOnExit", CLOSE_NAMES[c->close_on_exit <= CLOSE_NEVER ? c->close_on_exit : CLOSE_CLEAN]);
+    ok = ok && put_kv(out, "CheckForUpdates", c->check_for_updates ? "1" : "0");
+    if (c->skip_update_tag[0]) ok = ok && put_kv(out, "SkipUpdateTag", c->skip_update_tag);
     if (c->has_placement) {
         snprintf(num, sizeof(num), "%d,%d,%d,%d,%d", c->win_x, c->win_y, c->win_w, c->win_h, c->maximized ? 1 : 0);
         ok = ok && put_kv(out, "Window", num);

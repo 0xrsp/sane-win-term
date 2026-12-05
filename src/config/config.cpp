@@ -19,6 +19,8 @@ void config_defaults(Config* c) {
     c->copy_on_select = false;
     c->warn_paste = true;
     c->close_on_exit = CLOSE_CLEAN;
+    c->check_for_updates = true;
+    c->skip_update_tag[0] = 0;
 }
 
 // Path → UTF-16 with '/' as '\' and trailing separators dropped (but "C:\" keeps its root backslash).

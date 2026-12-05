@@ -39,8 +39,8 @@ You need [simpbuild](https://github.com/0xrsp/simpbuildcpp/releases) on `PATH`,
 [LLVM](https://github.com/llvm/llvm-project/releases) (`clang-cl`, `lld-link`, `llvm-rc` on `PATH`), Visual Studio or
 its Build Tools (only for the MSVC headers and libraries) and the Windows SDK. No developer prompt (`vcvars`) is
 needed. All other dependencies are in `third_party/`: vendored, and
-[libzcomms](https://github.com/0xrsp/libzcomms) as a git submodule (clone with `--recursive`, or run
-`git submodule update --init`).
+[libzcomms](https://github.com/0xrsp/libzcomms) and [libextupdate](https://github.com/0xrsp/libextupdate) as git
+submodules (clone with `--recursive`, or run `git submodule update --init`).
 
 ```
 simpbuild build -c release
@@ -60,5 +60,5 @@ admin tabs, ship `sane-term-broker.exe` next to the host's exe and pass it to `s
 
 ## License
 
-Code in `third_party/` keeps its own license (Dear ImGui MIT, libzcomms MIT, Inter OFL 1.1). See
+Code in `third_party/` keeps its own license (Dear ImGui MIT, libzcomms MIT, libextupdate MIT, Inter OFL 1.1). See
 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).

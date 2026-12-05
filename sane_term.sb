@@ -40,4 +40,4 @@ exe sane-term-broker windows
     src src/broker/main_broker.cpp src/broker/broker.rc
     use sane_core sane_flags sane_warnings sane_exe_flags
     ldflags /MANIFEST:NO
-    rcdeps src/app/app.manifest
+    rcdeps src/app/app.manifest src/version.h

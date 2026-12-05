@@ -1,2 +1,32 @@
+#include <winver.h>
+#include "../version.h"
+
 // 1 = CREATEPROCESS_MANIFEST_RESOURCE_ID, 24 = RT_MANIFEST (asInvoker, UTF-8, long paths: like sane-term.exe)
 1 24 "../app/app.manifest"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION    ST_VERSION_MAJOR, ST_VERSION_MINOR, ST_VERSION_PATCH, 0
+PRODUCTVERSION ST_VERSION_MAJOR, ST_VERSION_MINOR, ST_VERSION_PATCH, 0
+FILEFLAGSMASK  VS_FFI_FILEFLAGSMASK
+FILEFLAGS      0
+FILEOS         VOS_NT_WINDOWS32
+FILETYPE       VFT_APP
+FILESUBTYPE    0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription",  "sane-term elevated broker"
+            VALUE "FileVersion",      ST_VERSION_STR
+            VALUE "InternalName",     "sane-term-broker"
+            VALUE "OriginalFilename", "sane-term-broker.exe"
+            VALUE "ProductName",      "sane-term"
+            VALUE "ProductVersion",   ST_VERSION_STR
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 0x04B0
+    END
+END
