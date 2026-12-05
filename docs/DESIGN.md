@@ -413,7 +413,8 @@ Dir=K:\source                   ; empty = DefaultDir
     `--ini none`); `dispatch_message` runs for every message of its loop; the ADE's own shortcuts win over our
     hotkeys through `Host.host_key` (it keeps only the keys it binds: Ctrl+, Ctrl+J, Ctrl+`); admin tabs through
     `sane-term-broker.exe` shipped next to Overseer.exe (no ADE / CEF code runs elevated); our floating settings
-    window for now. Both repositories keep `third_party/libzcomms` on the same commit.
+    window for now; new tabs start in the ADE's active project unless the settings name a default directory
+    (`Host.work_dir`). Both repositories keep `third_party/libzcomms` on the same commit.
 
 ## 11. Implementation notes (Phase 1 interpretations)
 
@@ -501,7 +502,8 @@ the whole contract (its header comment shows the call sequence). sane-term.exe m
   after `init`), wake-ups from any thread and timed redraws, the DPI, whether the window is active; optionally a
   callback for "last tab closed", the settings file (`ini_path`, default sane-term's own; `ini_none`) and the keys
   the host keeps (`host_key`: its own shortcuts; that key press and its characters go to ImGui, not to our hotkeys or
-  the shell).
+  the shell) and the host's work folder (`work_dir`: where new tabs start while the settings name no default
+  directory).
 - **Per message / iteration / frame**: `wnd_proc` wraps the host's window procedure (input trust, §12);
   `dispatch_message` replaces TranslateMessage + DispatchMessageW (key routing: hotkeys, then the shell, never ImGui,
   while the terminal has the keyboard); `tick` every iteration (ended tabs, settings save; `tick_due_in` for the

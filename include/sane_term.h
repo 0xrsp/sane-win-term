@@ -48,6 +48,9 @@ struct Host {
     // The host's own shortcuts while the terminal has the keyboard: true = this key press (Win32 virtual key,
     // HostKeyMod bits) and the characters it makes go to ImGui as usual, not to our hotkeys or the shell.
     bool (*host_key)(uint32_t vk, uint32_t mods);
+    // The folder new tabs start in while the settings name no default directory (e.g. the host's active project):
+    // UTF-8 into out; false / "" / not a usable folder = %USERPROFILE%.
+    bool (*work_dir)(char* out, uint32_t cap);
     const wchar_t* ini_path;                // settings file; null = sane-term's (portable ini, else %APPDATA%)
     bool ini_none;                          // defaults, never saved
     bool standalone;                        // sane-term.exe: the library owns the ImGui style (theme, zoom)

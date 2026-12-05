@@ -61,7 +61,7 @@ static const char* menu_dir() {
 
 static void directory_combo() {
     char def[CFG_PATH_MAX], tmp[CFG_PATH_MAX], preview[CFG_PATH_MAX + CFG_NAME_MAX];
-    config_resolve_dir(g_config.default_dir, def, sizeof(def));
+    app_default_dir(def, sizeof(def));
     if (s_menu.dir == DIR_BROWSED) {
         str_copy(preview, sizeof(preview), short_path(s_menu.browsed, tmp, sizeof(tmp)));
     } else if (s_menu.dir >= 0 && (u32)s_menu.dir < g_config.bookmark_count) {
@@ -173,7 +173,7 @@ void newtab_dialog_open() {
     s_dlg.profile = 0;
     if (const Profile* d = profiles_default(&g_profiles, &g_config)) s_dlg.profile = (u32)(d - g_profiles.items);
     s_dlg.admin = g_config.default_admin;
-    config_resolve_dir(g_config.default_dir, s_dlg.dir, sizeof(s_dlg.dir));
+    app_default_dir(s_dlg.dir, sizeof(s_dlg.dir));
     s_dlg.checked_dir[0] = 0;
     app_wake();
 }
@@ -234,7 +234,7 @@ void newtab_dialog_draw() {
     if (ui_combo("##dirs", nullptr, ImGuiComboFlags_NoPreview | ImGuiComboFlags_PopupAlignLeft | ImGuiComboFlags_HeightLarge)) {
         char tmp[CFG_PATH_MAX];
         char def[CFG_PATH_MAX];
-        config_resolve_dir(g_config.default_dir, def, sizeof(def));
+        app_default_dir(def, sizeof(def));
         if (ui_item("Default directory", false, short_path(def, tmp, sizeof(tmp)))) str_copy(s_dlg.dir, sizeof(s_dlg.dir), def);
         if (g_config.bookmark_count) ui_separator();
         for (u32 i = 0; i < g_config.bookmark_count; ++i) {

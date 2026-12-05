@@ -10,6 +10,7 @@
 #include "ui/term_view.h"
 #include "ui/theme.h"
 #include "zc/dialogs.h"
+#include "zc/pathsafe.h"
 #include "zc/str.h"
 #include "zc/timer.h"
 #include "imgui.h"
@@ -75,6 +76,14 @@ void app_tabs_empty() {
 }
 
 bool app_host_key(u32 vk, u8 mods) { return s_host.host_key && s_host.host_key(vk, mods); }
+
+bool app_default_dir(char* out, u32 cap) {
+    if (!g_config.default_dir[0] && s_host.work_dir && cap) {
+        out[0] = 0;
+        if (s_host.work_dir(out, cap) && out[0] && path_dir_ok_nonblocking(out)) return true;
+    }
+    return config_resolve_dir(g_config.default_dir, out, cap);
+}
 
 // ---- set-up / settings file ----------------------------------------------------------------------------
 

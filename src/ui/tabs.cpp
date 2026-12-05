@@ -245,7 +245,7 @@ static Tab* tab_create(const Profile* p, TabCommand* command, const char* name, 
 
 Tab* tabs_open(const Profile* p, bool admin, const char* dir) {
     char resolved[CFG_PATH_MAX];
-    if (!config_resolve_dir(dir && *dir ? dir : g_config.default_dir, resolved, sizeof(resolved)))
+    if (!(dir && *dir ? config_resolve_dir(dir, resolved, sizeof(resolved)) : app_default_dir(resolved, sizeof(resolved))))
         tabbar_notify("Start directory too long after expanding %VARIABLES%; using your home folder");
     return tab_create(p, nullptr, nullptr, admin, resolved);
 }
@@ -281,7 +281,7 @@ bool tabs_admin_action_allowed() {
 }
 
 Tab* tabs_open_default() {
-    return tabs_open(profiles_default(&g_profiles, &g_config), g_config.default_admin, g_config.default_dir);
+    return tabs_open(profiles_default(&g_profiles, &g_config), g_config.default_admin, "");
 }
 
 void tabs_close(Tab* t) {

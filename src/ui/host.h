@@ -37,6 +37,9 @@ void app_pick_folder(const char* title, const char* initial, void (*done)(void* 
 void app_tabs_empty();
 // The host keeps this key press (its own shortcut, sane_term.h: Host.host_key): it goes to ImGui, not the terminal.
 bool app_host_key(u32 vk, u8 mods);
+// The default directory, resolved (UTF-8): the settings' DefaultDir, else the host's work folder (Host.work_dir),
+// else %USERPROFILE%. False with out = "" when the settings' value doesn't fit after expanding %VARS%.
+bool app_default_dir(char* out, u32 cap);
 
 // UI thread: true when the keyboard / mouse message being handled (or that triggered the current UI action) came
 // from real input — false when another process posted it (PostMessage / SendMessage) or injected it (SendInput),
