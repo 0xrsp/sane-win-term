@@ -33,6 +33,8 @@ struct TermView {
     f32 sb_grab;                // scrollbar drag: grab offset inside the thumb
     bool alt_screen;            // alternate screen shown at the last draw (selection dropped on switch)
     f64 flash_until;            // visual bell
+    bool link_hover;            // Ctrl + mouse over a URL: link_a..link_b (absolute) underlined, a click opens it
+    TermPos link_a, link_b;
     Pty* pty_sized;             // the pty that last got the grid size (a restarted tab gets a new one)
 };
 
@@ -40,7 +42,8 @@ void term_view_init(TermView* v);
 
 // Fills the remaining content region of the current ImGui window with the terminal of `tab`. Resizes term + pty
 // when the region's cell grid changed. `focused` = the keyboard goes to this terminal (cursor drawn solid / blinking,
-// else hollow). Mouse: selection, wheel scrollback (or mouse reports), right-click copy / paste.
+// else hollow). Mouse: selection, wheel scrollback (or mouse reports), right-click copy / paste, Ctrl+click on a URL
+// opens it.
 void term_view_draw(Tab* tab, bool focused);
 
 // Keyboard, routed by host_input after the app hotkeys. term_view_key: WM_KEYDOWN / WM_SYSKEYDOWN, true when the key

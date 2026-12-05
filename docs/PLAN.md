@@ -46,6 +46,7 @@ be triggered by automation) — manual check by the user:
 - [ ] Typing, arrows, history, Ctrl+C, tab completion work in cmd, PowerShell (PSReadLine colors), Git Bash; `vim` and `less` render correctly and restore the screen; `htop` in WSL. *(rendering verified; real keys manual)*
 - [ ] Resize the window → shell re-wraps prompt (ConPTY), no garbage. *(manual)*
 - [ ] Selection + copy / paste, right-click behavior, scrollback with wheel / Shift+PgUp. *(manual)*
+- [ ] Ctrl + hover over a URL underlines it (hand cursor), Ctrl+click opens the browser, also wrapped and in mouse mode (htop / vim). *(URL detection unit-tested; clicking manual)*
 - [x] Idle = 0 % CPU; tests pass; both presets warning-free.
 
 ## Open items (Phase 3+)
@@ -77,4 +78,6 @@ be triggered by automation) — manual check by the user:
 - Maximized window vs an auto-hide taskbar (leave a 2 px edge so it can slide in, as Windows Terminal does).
 - WSL is listed whenever `wsl.exe` exists, even with no distro installed (check `wsl -l -q`, off the UI thread).
 - Selection isn't cleared when new output overwrites it; middle-click paste outside mouse mode.
+- OSC 8 hyperlinks (needs per-cell link ids; show the target on hover before opening). File paths / `file://` links
+  (e.g. `path:line` from compilers) are not clickable either.
 - Confirm before closing the window / a tab while a child process is still running (optional setting).

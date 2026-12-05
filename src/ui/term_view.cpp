@@ -7,6 +7,7 @@
 #include "ui/tabs.h"
 #include "ui/theme.h"
 #include "ui/ui_draw.h"
+#include "core/str.h"
 #include "core/timer.h"
 #include "imgui.h"
 #include "term/input.h"
@@ -15,6 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <windows.h>
+#include <shellapi.h>
 
 namespace sane {
 
@@ -760,6 +762,31 @@ static void handle_mouse_select(Tab* tab, const Grid& g, const Metrics& m, bool 
     }
 }
 
+// ---- links (Ctrl+click) ----------------------------------------------------------------------------------
+
+// Ctrl + mouse over a URL: v->link_* for the underline and the hand cursor; a left click opens it in the default
+// browser (http / https only, term_url_at) and returns true (the click is not a selection / mouse report).
+static bool handle_link(Tab* tab, const Grid& g, const Metrics& m, bool hovered) {
+    TermView* v = &tab->view;
+    v->link_hover = false;
+    if (!hovered || !ImGui::GetIO().KeyCtrl || v->selecting || v->mouse_down) return false;
+    i32 col, row;
+    mouse_cell(g, m, &col, &row);
+    if (col < 0 || row < 0 || col >= (i32)g.cols || row >= (i32)g.rows) return false;
+    char url[TERM_URL_MAX + 1];
+    AcquireSRWLockShared(&tab->lock);
+    v->link_hover = term_url_at(&tab->term, view_pos(v, g, col, row), &v->link_a, &v->link_b, url, sizeof(url)) != 0;
+    ReleaseSRWLockShared(&tab->lock);
+    if (!v->link_hover) return false;
+    ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+    if (!ImGui::IsMouseClicked(ImGuiMouseButton_Left)) return false;
+    if (!app_last_input_trusted()) return true;     // another process clicking through us opens nothing
+    wchar_t w[TERM_URL_MAX + 1];
+    if (wide_from_utf8(w, TERM_URL_MAX + 1, url))
+        ShellExecuteW((HWND)app_hwnd(), L"open", w, nullptr, nullptr, SW_SHOWNORMAL);
+    return true;
+}
+
 // ---- drawing ---------------------------------------------------------------------------------------------
 
 static bool cell_selected(const TermView* v, u64 line, u32 col, TermPos a, TermPos b) {
@@ -880,6 +907,8 @@ static void draw_cells(ImDrawList* dl, Tab* tab, const Grid& g, const Metrics& m
             }
             if (attr & ATTR_DIM) fg = mix_rgb(fg, bg, 0.55f);
             if (cursor_row && block_cursor && x == s.cursor_x) fg = sc->bg;
+            const TermPos at = { s.top_abs + y, x };
+            const bool link = v->link_hover && !pos_less(at, v->link_a) && !pos_less(v->link_b, at);
             const ImU32 fcol = col32(fg);
             const f32 cx = g.origin.x + x * m.cell_w;
             const f32 span = ((attr & ATTR_WIDE) && x + 1 < g.cols) ? 2.0f * m.cell_w : m.cell_w;
@@ -889,8 +918,9 @@ static void draw_cells(ImDrawList* dl, Tab* tab, const Grid& g, const Metrics& m
                 draw_glyph(dl, m, cx, ry, span, c.ch, fcol, italic);
                 if (bold) draw_glyph(dl, m, cx + thick, ry, span, c.ch, fcol, italic);
             }
-            if (!hidden && (attr & (ATTR_UNDERLINE | ATTR_DUNDERLINE | ATTR_STRIKE | ATTR_OVERLINE)))
-                draw_lines(dl, cx, cx + span, ry, thick, attr, m, ry, fcol);
+            const u32 lines = attr | (link ? ATTR_UNDERLINE : 0);
+            if (!hidden && (lines & (ATTR_UNDERLINE | ATTR_DUNDERLINE | ATTR_STRIKE | ATTR_OVERLINE)))
+                draw_lines(dl, cx, cx + span, ry, thick, lines, m, ry, fcol);
         }
 
         // Other cursor shapes on top.
@@ -1007,7 +1037,9 @@ void term_view_draw(Tab* tab, bool focused) {
     const u32 modes = tab->term.modes;
     ReleaseSRWLockShared(&tab->lock);
     const bool mouse_mode = (modes & MODE_MOUSE_ANY) && can_input(tab) && !ImGui::GetIO().KeyShift;
-    if (mouse_mode) {
+    if (handle_link(tab, g, m, hovered)) {
+        // the click opened a link
+    } else if (mouse_mode) {
         v->selecting = false;
         handle_mouse_report(tab, g, m, hovered);
     } else {
