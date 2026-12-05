@@ -1,7 +1,7 @@
 // Detection of the built-in shells from trusted sources (DESIGN.md §6): the system directory, the Program Files
 // known folder and HKLM, never %ComSpec% / %SystemRoot% / %ProgramFiles% (per-user environment variables override
 // them). Per-user installs (HKCU, %LocalAppData%, the user's PATH) are still found but reported as such.
-#include "core/str.h"
+#include "zc/str.h"
 #include "shell/profiles.h"
 #include <windows.h>
 #include <shlobj.h>
@@ -37,14 +37,7 @@ static bool system_dir(wchar_t* out, u32 cap) {
 }
 
 // UTF-8 copy that refuses to truncate (a cut path could name another file).
-static bool to_utf8_exact(char* out, u32 cap, const wchar_t* s) {
-    const int need = WideCharToMultiByte(CP_UTF8, 0, s, -1, nullptr, 0, nullptr, nullptr);
-    if (need <= 0 || (u32)need > cap) {
-        if (cap) out[0] = 0;
-        return false;
-    }
-    return utf8_from_wide(out, cap, s) > 0;
-}
+static bool to_utf8_exact(char* out, u32 cap, const wchar_t* s) { return utf8_from_wide(out, cap, s) > 0; }
 
 bool shell_system_exe(const char* name, char* out, u32 cap) {
     if (cap) out[0] = 0;

@@ -1,5 +1,5 @@
 #include "config/config.h"
-#include "core/str.h"
+#include "zc/str.h"
 #include "test.h"
 #include <windows.h>
 #include <sddl.h>
@@ -673,7 +673,7 @@ TEST(test_config_resolve_dir, "config: resolve dir") {
     char want[CFG_PATH_MAX], got[CFG_PATH_MAX];
     wchar_t w[CFG_PATH_MAX];
     GetEnvironmentVariableW(L"USERPROFILE", w, CFG_PATH_MAX);
-    utf8_from_wide(want, sizeof(want), w);
+    utf8_from_wide_trunc(want, sizeof(want), w);
     config_resolve_dir("", got, sizeof(got));
     CHECK(want[0] && !strcmp(got, want));
     config_resolve_dir(nullptr, got, sizeof(got));

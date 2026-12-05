@@ -1,7 +1,7 @@
 #pragma once
 // Text that came from a child process (OSC titles, reported paths) before it is shown in the UI or the window title
 // (security review TERM-2 / GUI-11). Pure: no Win32.
-#include "core/types.h"
+#include "zc/types.h"
 
 // Decodes one UTF-8 sequence at `s` (s[0] != 0). Returns its length in bytes (>= 1). Invalid, overlong, surrogate
 // or truncated sequences give *cp = U+FFFD and length 1 (the caller skips one byte and resynchronizes).

@@ -7,7 +7,7 @@
 #include "ui/settings_ui.h"
 #include "ui/tabs.h"
 #include "ui/term_view.h"
-#include "core/timer.h"
+#include "zc/timer.h"
 #include "term/input.h"
 #include "imgui.h"
 #include "imgui_internal.h"

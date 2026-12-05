@@ -5,7 +5,7 @@
 // absolute paths are kept: "X:\..." or a POSIX "/..." (WSL). UNC / device / WebDAV forms (\\, //, /\, \\?\, \\.\,
 // \??\), rooted "\x", drive-relative "X:x" and control characters are rejected (security review TERM-1).
 #include "term/term_internal.h"
-#include "core/str.h"
+#include "zc/str.h"
 #include <string.h>
 
 namespace sane {

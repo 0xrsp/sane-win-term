@@ -1,7 +1,7 @@
 // Whether a portable sane-term.ini (next to the exe) can be trusted: it can define what runs at start-up, also
 // elevated, so a downloaded file or one other users can write must not be used (DESIGN.md §7).
 #include "config/config.h"
-#include "core/str.h"
+#include "zc/str.h"
 #include <windows.h>
 #include <aclapi.h>
 #include <stdio.h>

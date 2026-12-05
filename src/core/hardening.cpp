@@ -2,7 +2,7 @@
 // token's default DACL: child processes inherit a copy of the token, so a restricted default DACL would end up on
 // every shell, its children and their named objects (events, sections, ...), breaking debuggers and IPC there.
 #include "core/hardening.h"
-#include "core/types.h"
+#include "zc/types.h"
 #include <windows.h>
 #include <tlhelp32.h>
 #include <atomic>

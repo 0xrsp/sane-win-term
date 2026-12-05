@@ -14,9 +14,9 @@
 #include "ui/tabs.h"
 #include "ui/theme.h"
 #include "ui/ui_draw.h"
-#include "core/str.h"
+#include "zc/str.h"
 #include "core/textclean.h"
-#include "core/timer.h"
+#include "zc/timer.h"
 #include "imgui.h"
 #include "imgui_internal.h"
 #include <math.h>

@@ -6,7 +6,7 @@
 // under one write lock. Sessions whose child exited stay until the GUI's CLOSE.
 #include "pty/pty_internal.h"
 #include "pty/proto.h"
-#include "core/str.h"
+#include "zc/str.h"
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>

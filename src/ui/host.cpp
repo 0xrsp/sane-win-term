@@ -9,8 +9,8 @@
 #include "ui/tabs.h"
 #include "ui/term_view.h"
 #include "ui/theme.h"
-#include "core/str.h"
-#include "core/timer.h"
+#include "zc/str.h"
+#include "zc/timer.h"
 #include "imgui.h"
 #include "imgui_internal.h"
 #include <windows.h>
@@ -172,7 +172,7 @@ void after_frame() {
     if (!s_pick.pending) return;
     s_pick.pending = false;
     wchar_t title[256], initial[CFG_PATH_MAX], path[CFG_PATH_MAX];
-    wide_from_utf8(title, ARRAY_COUNT(title), s_pick.title);
+    wide_from_utf8_trunc(title, ARRAY_COUNT(title), s_pick.title);
     wide_from_utf8(initial, ARRAY_COUNT(initial), s_pick.initial);
     if (!pick_folder(title, initial, path, ARRAY_COUNT(path))) return;
     char path8[CFG_PATH_MAX];

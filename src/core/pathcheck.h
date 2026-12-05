@@ -2,7 +2,7 @@
 // Directory paths that came from a child process (OSC 7 / 9;9) are untrusted, and probing a network path from the UI
 // thread leaks credentials (NTLM over SMB / WebDAV) and stalls the window (security review CFG-1 / CFG-9 / TERM-1 /
 // GUI-3).
-#include "core/types.h"
+#include "zc/types.h"
 
 // A local drive-absolute Windows path "X:\..." ('/' accepted as a separator), normalized into `out`: '\' only,
 // repeated separators collapsed, "." / ".." segments resolved (".." above the root fails), upper-case drive letter,

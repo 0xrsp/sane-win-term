@@ -7,8 +7,8 @@
 #include "ui/tabs.h"
 #include "ui/theme.h"
 #include "ui/ui_draw.h"
-#include "core/str.h"
-#include "core/timer.h"
+#include "zc/str.h"
+#include "zc/timer.h"
 #include "imgui.h"
 #include "term/input.h"
 #include <math.h>

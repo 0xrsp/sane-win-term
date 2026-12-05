@@ -3,8 +3,8 @@
 // directions over the broker pipe. Pure (no Win32): the parser is unit-tested with malformed input. Everything read
 // is validated here (known type for the direction, bounded length, exact per-type payload layout); a malformed frame
 // makes the reader fail for good and the connection is dropped.
-#include "core/types.h"
-#include "core/vec.h"
+#include "zc/types.h"
+#include "zc/vec.h"
 
 namespace sane {
 

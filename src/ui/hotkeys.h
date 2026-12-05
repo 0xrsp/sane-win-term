@@ -1,7 +1,7 @@
 #pragma once
 // App hotkeys (DESIGN.md §8): one static table maps virtual key + modifiers to commands. host_input routes every
 // WM_KEYDOWN / WM_SYSKEYDOWN with terminal focus here first, then to the terminal. Owner: agent D (app shell).
-#include "core/types.h"
+#include "zc/types.h"
 
 namespace sane {
 

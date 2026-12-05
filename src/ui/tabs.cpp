@@ -8,9 +8,9 @@
 #include "ui/tabs.h"
 #include "ui/host.h"
 #include "core/pathcheck.h"
-#include "core/str.h"
+#include "zc/str.h"
 #include "core/textclean.h"
-#include "core/timer.h"
+#include "zc/timer.h"
 #include <new>
 #include <stdio.h>
 #include <stdlib.h>

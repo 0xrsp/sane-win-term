@@ -1,7 +1,7 @@
 // Config file location, load (an unreadable file is moved aside, never overwritten) and atomic save.
 #define _CRT_RAND_S
 #include "config/config.h"
-#include "core/str.h"
+#include "zc/str.h"
 #include <windows.h>
 #include <shlobj.h>
 #include <stdio.h>
@@ -87,10 +87,10 @@ static void set_aside(const wchar_t* path, const char* reason) {
         if (!moved && GetLastError() != ERROR_ALREADY_EXISTS && GetLastError() != ERROR_FILE_EXISTS) break;
     }
     char path8[1024], msg[NOTE_MAX];
-    utf8_from_wide(path8, sizeof(path8), path);
+    utf8_from_wide_trunc(path8, sizeof(path8), path);
     if (moved) {
         char bad8[1024];
-        utf8_from_wide(bad8, sizeof(bad8), bad);
+        utf8_from_wide_trunc(bad8, sizeof(bad8), bad);
         snprintf(msg, sizeof(msg), "The settings file %s could not be read (%s). It was moved to %s; the defaults are used.",
                  path8, reason, bad8);
     } else {

@@ -5,8 +5,8 @@
 #include "sane_term.h"
 #include "app/titlebar.h"
 #include "core/hardening.h"
-#include "core/str.h"
-#include "core/timer.h"
+#include "zc/str.h"
+#include "zc/timer.h"
 #include "ui/host.h"
 #include "ui/hotkeys.h"
 #include "ui/newtab_ui.h"
@@ -201,7 +201,7 @@ static void update_title() {
     char title[400];
     snprintf(title, sizeof(title), "%s%s%ssane-term", s_elevated ? "Administrator: " : "", tab, tab[0] ? " - " : "");
     wchar_t w[512];
-    wide_from_utf8(w, ARRAY_COUNT(w), title);
+    wide_from_utf8_trunc(w, ARRAY_COUNT(w), title);
     if (wcscmp(w, s_title) != 0) {
         wcsncpy_s(s_title, w, _TRUNCATE);
         SetWindowTextW(s_hwnd, s_title);
@@ -592,7 +592,7 @@ static const wchar_t* parse_args(int argc, wchar_t** argv, StartArgs* st) {
             else if (!full_path(argv[i], s_ini_path, ARRAY_COUNT(s_ini_path))) return L"--ini: invalid or too long path.";
         } else if (!wcscmp(a, L"--type") && has_value) {
             char text[sizeof(s_dev.type_text)];
-            utf8_from_wide(text, sizeof(text), argv[++i]);
+            utf8_from_wide_trunc(text, sizeof(text), argv[++i]);
             decode_type_text(text);
         } else if (!wcscmp(a, L"--shot") && has_value) {
             if (!full_path(argv[++i], s_dev.shot_path, ARRAY_COUNT(s_dev.shot_path))) return L"--shot: invalid or too long path.";
@@ -603,7 +603,7 @@ static const wchar_t* parse_args(int argc, wchar_t** argv, StartArgs* st) {
             exit_after = ms_arg(argv[++i]);
             if (exit_after == 0.0) exit_after = 0.001;
         } else if (!wcscmp(a, L"--profile") && has_value) {
-            utf8_from_wide(st->profile, sizeof(st->profile), argv[++i]);
+            utf8_from_wide_trunc(st->profile, sizeof(st->profile), argv[++i]);
         } else if (!wcscmp(a, L"--admin")) {
             st->admin = st->admin_given = true;
         } else if (!wcscmp(a, L"--dir") && has_value) {
@@ -614,13 +614,13 @@ static const wchar_t* parse_args(int argc, wchar_t** argv, StartArgs* st) {
                 if (!full_path(d, full, ARRAY_COUNT(full))) return L"--dir: invalid or too long path.";
                 d = full;
             }
-            utf8_from_wide(st->dir, sizeof(st->dir), d);
+            if (!utf8_from_wide(st->dir, sizeof(st->dir), d)) return L"--dir: invalid or too long path.";
         } else if (!wcscmp(a, L"--open") && has_value) {
-            utf8_from_wide(s_dev.open, sizeof(s_dev.open), argv[++i]);
+            utf8_from_wide_trunc(s_dev.open, sizeof(s_dev.open), argv[++i]);
         } else if (!wcscmp(a, L"--maximized")) {
             s_dev.maximized = true;
         } else if (!wcscmp(a, L"--theme") && has_value) {
-            utf8_from_wide(s_dev.theme, sizeof(s_dev.theme), argv[++i]);
+            utf8_from_wide_trunc(s_dev.theme, sizeof(s_dev.theme), argv[++i]);
         } else if (!wcscmp(a, L"--tabs") && has_value) {
             const int n = _wtoi(argv[++i]);
             s_dev.extra_tabs = n > 0 ? (u32)(n < (int)TAB_MAX ? n : (int)TAB_MAX) : 0;

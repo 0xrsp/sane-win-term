@@ -1,5 +1,5 @@
 #include "core/pathcheck.h"
-#include "core/str.h"
+#include "zc/str.h"
 #include "core/textclean.h"
 #include "test.h"
 #include <windows.h>
@@ -121,7 +121,7 @@ TEST(test_path_network_form, "pathcheck: network forms are never probed") {
     // The Windows folder is on a local drive and gets probed.
     wchar_t win[MAX_PATH];
     char win8[MAX_PATH * 3], checked[MAX_PATH * 3];
-    CHECK(GetWindowsDirectoryW(win, MAX_PATH) > 0 && utf8_from_wide(win8, sizeof(win8), win) > 0);
+    CHECK(GetWindowsDirectoryW(win, MAX_PATH) > 0 && utf8_from_wide_trunc(win8, sizeof(win8), win) > 0);
     CHECK(path_check_local(win8, checked, sizeof(checked)));
     CHECK(path_drive_is_local(checked));
     CHECK(!path_may_be_remote(checked));

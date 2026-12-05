@@ -6,7 +6,7 @@
 // Threading: callbacks run on internal threads (never the caller's). For one Pty, on_output calls are serialized
 // and in order; on_exit is the last callback and runs exactly once (also when the spawn fails asynchronously).
 // After pty_close returns, no callback for that Pty is running or will run.
-#include "core/types.h"
+#include "zc/types.h"
 
 namespace sane {
 

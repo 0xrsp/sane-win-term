@@ -5,7 +5,7 @@
 // in double quotes is taken verbatim up to the last quote (the writer quotes values that would otherwise be cut or
 // trimmed). Command and Env values are taken verbatim (only trimmed): `;` and `#` are common in command lines.
 #include "config/config.h"
-#include "core/str.h"
+#include "zc/str.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

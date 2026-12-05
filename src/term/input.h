@@ -2,7 +2,7 @@
 // Keyboard / paste / mouse → bytes for the pty (xterm conventions, what ConPTY understands). Pure: Win32 virtual-key
 // codes are plain numbers here (the VK_ values are repeated as constants so this stays <windows.h>-free).
 // Owner: agent E (view + input).
-#include "core/types.h"
+#include "zc/types.h"
 
 namespace sane {
 

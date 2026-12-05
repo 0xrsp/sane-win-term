@@ -1,5 +1,5 @@
 #include "core/pathcheck.h"
-#include "core/str.h"
+#include "zc/str.h"
 #include "core/textclean.h"
 #include <windows.h>
 #include <string.h>
@@ -133,7 +133,7 @@ bool path_may_be_remote(const char* p) {
     if (!p || !*p) return false;
     if (path_is_network_form(p)) return true;
     wchar_t w[1024], full[1024];
-    if (!wide_from_utf8(w, ARRAY_COUNT(w), p)) return true;     // can't tell: don't probe
+    if (!wide_from_utf8_trunc(w, ARRAY_COUNT(w), p)) return true;     // can't tell: don't probe
     const DWORD n = GetFullPathNameW(w, ARRAY_COUNT(full), full, nullptr);     // string-only (relative → cwd)
     if (n == 0 || n >= ARRAY_COUNT(full)) return true;
     if (full[0] == L'\\' && full[1] == L'\\') return true;

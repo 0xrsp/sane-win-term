@@ -3,7 +3,7 @@
 // Startup (one default tab or a list of shell / admin / directory tabs), Bookmarks (add / browse / edit / remove / reorder / add the current tab's directory), Profiles (detected built-ins,
 // custom profiles), Appearance (theme, scheme, font size). Edits g_config and calls app_config_changed().
 // Owner: agent C (config + shells).
-#include "core/types.h"
+#include "zc/types.h"
 
 namespace sane {
 

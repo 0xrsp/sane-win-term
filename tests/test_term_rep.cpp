@@ -1,6 +1,6 @@
 // REP / insert-mode printing: the linear paths (scr_repeat, segment-wise scr_print_ascii) must leave exactly the
 // state character-by-character printing leaves, and a hostile stream of them must stay cheap (TERM-4).
-#include "core/timer.h"
+#include "zc/timer.h"
 #include "test_term_util.h"
 
 using namespace sane;

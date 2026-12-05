@@ -1,7 +1,7 @@
 #pragma once
 // Draws a tab's Term into the current ImGui window and handles its mouse, scrollback and clipboard (DESIGN.md §8).
 // Owner: agent E (view + input). UI thread only.
-#include "core/types.h"
+#include "zc/types.h"
 #include "term/term.h"
 
 namespace sane {

@@ -2,7 +2,7 @@
 // (sane-term-broker.exe, or a host's own exe) links the pty code only, no UI.
 #include "sane_term.h"
 #include "pty/pty.h"
-#include "core/types.h"
+#include "zc/types.h"
 #include <windows.h>
 #include <wchar.h>
 

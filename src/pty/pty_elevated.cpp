@@ -10,7 +10,7 @@
 // call pty_write; pty_close removes the session from the table, then takes cb_lock to wait out a running callback.
 #include "pty/pty_internal.h"
 #include "pty/proto.h"
-#include "core/str.h"
+#include "zc/str.h"
 #include <objbase.h>
 #include <sddl.h>
 #include <shellapi.h>

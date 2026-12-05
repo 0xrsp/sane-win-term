@@ -4,7 +4,7 @@
 // the rects the UI published in the last frame: clickable items → HTCLIENT, caption buttons → HTMINBUTTON /
 // HTMAXBUTTON / HTCLOSE (Snap Layouts on Windows 11), the rest of the row → HTCAPTION (drag, double-click, system
 // menu, Aero Snap all come from DefWindowProc), the top edge → HTTOP*. The window keeps WS_OVERLAPPEDWINDOW.
-#include "core/types.h"
+#include "zc/types.h"
 #include "imgui.h"
 #include <windows.h>
 

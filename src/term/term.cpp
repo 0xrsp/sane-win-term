@@ -1,6 +1,6 @@
 // Term lifetime, resize (no reflow), clear / reset, line access for drawing and selection, reply queue.
 #include "term/term_internal.h"
-#include "core/str.h"
+#include "zc/str.h"
 #include <stdlib.h>
 #include <string.h>
 
