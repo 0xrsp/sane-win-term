@@ -9,12 +9,12 @@
 #include "ui/tabs.h"
 #include "ui/term_view.h"
 #include "ui/theme.h"
+#include "zc/dialogs.h"
 #include "zc/str.h"
 #include "zc/timer.h"
 #include "imgui.h"
 #include "imgui_internal.h"
 #include <windows.h>
-#include <shobjidl.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -136,47 +136,18 @@ double tick_due_in() {
 
 // ---- folder picker -------------------------------------------------------------------------------------
 
-// The common item dialog with FOS_PICKFOLDERS (COM is initialized by the host).
-static bool pick_folder(const wchar_t* title, const wchar_t* initial, wchar_t* out, u32 cap) {
-    IFileOpenDialog* d = nullptr;
-    if (FAILED(CoCreateInstance(__uuidof(FileOpenDialog), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&d)))) return false;
-    DWORD opts = 0;
-    d->GetOptions(&opts);
-    d->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
-    d->SetTitle(title);
-    if (initial && initial[0]) {
-        IShellItem* folder = nullptr;
-        if (SUCCEEDED(SHCreateItemFromParsingName(initial, nullptr, IID_PPV_ARGS(&folder)))) {
-            d->SetFolder(folder);
-            folder->Release();
-        }
-    }
-    bool ok = false;
-    IShellItem* item = nullptr;
-    if (SUCCEEDED(d->Show((HWND)s_host.hwnd)) && SUCCEEDED(d->GetResult(&item))) {
-        PWSTR p = nullptr;
-        if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &p))) {
-            ok = wcslen(p) < cap;
-            if (ok) wcscpy_s(out, cap, p);
-            CoTaskMemFree(p);
-        }
-        item->Release();
-    }
-    d->Release();
-    return ok;
-}
-
 bool modal_pending() { return s_pick.pending; }
 
 void after_frame() {
     if (!s_pick.pending) return;
     s_pick.pending = false;
-    wchar_t title[256], initial[CFG_PATH_MAX], path[CFG_PATH_MAX];
-    wide_from_utf8_trunc(title, ARRAY_COUNT(title), s_pick.title);
-    wide_from_utf8(initial, ARRAY_COUNT(initial), s_pick.initial);
-    if (!pick_folder(title, initial, path, ARRAY_COUNT(path))) return;
+    PickOptions o;
+    o.kind = PICK_FOLDER;
+    o.title = s_pick.title;
+    o.initial_dir = s_pick.initial;
+    o.owner = s_host.hwnd;
     char path8[CFG_PATH_MAX];
-    if (utf8_from_wide(path8, sizeof(path8), path) && s_pick.done) s_pick.done(s_pick.user, path8);
+    if (pick_run(&o, path8, sizeof(path8)) && s_pick.done) s_pick.done(s_pick.user, path8);
 }
 
 // ---- panel ---------------------------------------------------------------------------------------------
