@@ -8,8 +8,8 @@
 
 Update:
 
-- ImGui: copy the same files from a newer `vX.Y.Z-docking` tag (built with `IMGUI_USE_WCHAR32`, CMakeLists.txt).
+- ImGui: copy the same files from a newer `vX.Y.Z-docking` tag (built with `IMGUI_USE_WCHAR32`, `simpbuild.sb`).
 - Inter: copy `Inter-Regular.ttf` from a newer release.
 - libzcomms: `git -C third_party/libzcomms pull origin dev`, check its `docs/MIGRATION.md` / `docs/migration/*.md`
   for changes that touch us, commit the new submodule commit. Fixes to shared code go to libzcomms first.
-- Bump the table, rebuild both presets warning-free.
+- Bump the table, rebuild both debug and release warning-free.

@@ -19,11 +19,11 @@
 //
 // Everything is UI-thread only unless noted. Strings are UTF-8 (paths UTF-16 where Win32 takes them).
 //
-// Building: add_subdirectory() this repository and link the CMake target `sane_term`. It uses the host's `imgui`
-// target when one exists (it must be the same Dear ImGui version, with IMGUI_USE_WCHAR32), else its vendored copy;
-// the same compiler setup as the host (clang-cl, static CRT, no exceptions / RTTI). Only this header is public:
-// the sources live in namespace `sane` with private include paths, so the host's own core/, term/, pty/, config/
-// ... never clash. Link options (CFG, CET, DLL search) are left to the host.
+// Building: import `sane_term.sb` (`import <path>/sane_term.sb base <path>`) in your simpbuild manifest and
+// `use sane_term`. It uses the host's `imgui` target (same Dear ImGui version, with IMGUI_USE_WCHAR32) and libzcomms
+// targets, and the same compiler setup as the host (clang-cl, static CRT, no exceptions / RTTI). Only this header is
+// public: the sources live in namespace `sane` with private include paths, so the host's own core/, term/, pty/,
+// config/ ... never clash. Link options (CFG, CET, DLL search) are left to the host.
 #include <stdint.h>
 
 struct ImFont;

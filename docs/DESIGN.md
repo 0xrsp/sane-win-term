@@ -61,10 +61,9 @@ ImGui); `sane_term` (static lib) = `src/ui` on top of it + `zc_ui` + ImGui: what
 
 ## 3. Build
 
-CMake ≥ 3.29 + Ninja + clang-cl + lld + llvm-rc (presets `debug`, `release`). C++20, `/EHs-c- /GR-`, `/W4`
-warning-free, static CRT. Built on its own it makes `sane-term.exe`, `sane-term-broker.exe` and the tests; as a
-subproject of a host (`add_subdirectory`, §13) only the `sane_term` library (options `SANE_TERM_BUILD_APP` /
-`SANE_TERM_BUILD_TESTS`, default on only at top level; the broker exe builds when the host depends on it). Dear
+simpbuild + clang-cl + lld + llvm-rc (configs `debug`, `release`, outputs in `build/sb-<config>`). C++20, `/EHs-c- /GR-`, `/W4`
+warning-free, static CRT. Built on its own (`simpbuild.sb`) it makes `sane-term.exe`, `sane-term-broker.exe` and the
+tests; imported by a host (`sane_term.sb`, §13) it provides the `sane_term` library and `sane-term-broker.exe`. Dear
 ImGui (v1.93.1-docking, vendored) is built with `IMGUI_USE_WCHAR32` so every Unicode scalar can be a glyph. Inter Regular is embedded as an `RCDATA` resource (`src/app/gui.rc`); the terminal font comes
 from `%WINDIR%\Fonts` (Cascadia Mono → Consolas).
 
@@ -308,7 +307,7 @@ Dir=K:\source                   ; empty = DefaultDir
 
 ## 9. Testing
 
-- `build/<preset>/sane-term-tests.exe [filter...] [-v] [-l] [-k]` — unit tests for term (byte streams → expected grid, cursor,
+- `build/sb-<config>/sane-term-tests.exe [filter...] [-v] [-l] [-k]` — unit tests for term (byte streams → expected grid, cursor,
   attributes, replies), input translation, config round trips, profile command lines, and live ConPTY tests
   (`cmd.exe /c echo` → text appears in a Term; resize; exit code; broker protocol through a non-elevated broker
   started with `--pty-broker` via `CreateProcess`, so no UAC prompt in tests; the same through
@@ -490,15 +489,16 @@ same-user code trying to borrow elevation through the GUI.
 ## 13. Embedding (library)
 
 The terminal is also a static library for other Dear ImGui applications on Win32 (first user: multi-acc-ade, as a
-git submodule). The host adds this repository with `add_subdirectory` and links `sane_term`; `include/sane_term.h` is
-the whole contract (its header comment shows the call sequence). sane-term.exe makes the same calls (decision 14).
+git submodule). The host imports `sane_term.sb` (`import <path>/sane_term.sb base <path>`) and links `sane_term`;
+`include/sane_term.h` is the whole contract (its header comment shows the call sequence). sane-term.exe makes the same
+calls (decision 14).
 
 - **Isolation**: all code is in namespace `sane`; `src/` is a private include path, so the host's own `term/term.h`,
-  `Config`, `g_config` ... never meet ours. The shared code is libzcomms (global names, no namespace): a host that
-  has it too keeps one copy (we `add_subdirectory` it only when `zc_core` doesn't exist yet), and a host must not
-  carry its own global copies of the same names (`Vec`, `str_copy`, `timer_now`, ...). Compile flags stay private and link options
-  (CFG, CET, DLL search) stay on our exes. ImGui: the host's `imgui` target when it exists (same Dear ImGui version
-  with `IMGUI_USE_WCHAR32`: one ImGui, one context), else the vendored copy. The CRT must match (static).
+  `Config`, `g_config` ... never meet ours. The shared code is libzcomms (global names, no namespace): the host provides
+  libzcomms and its own `imgui` target (same Dear ImGui version with `IMGUI_USE_WCHAR32`: one ImGui, one context)
+  before importing `sane_term.sb`, and must not carry its own global copies of the same names (`Vec`, `str_copy`,
+  `timer_now`, ...). Compile flags stay private and link options (CFG, CET, DLL search) stay on our exes. The CRT must
+  match (static).
 - **Host → library** (`Host`): the HWND (clipboard, folder picker parent, key routing; `set_window` when created
   after `init`), wake-ups from any thread and timed redraws, the DPI, whether the window is active; optionally a
   callback for "last tab closed", the settings file (`ini_path`, default sane-term's own; `ini_none`) and the keys

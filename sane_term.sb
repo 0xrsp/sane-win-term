@@ -1,0 +1,43 @@
+# sane_term: embeddable library manifest for host applications (e.g. multi-acc-ade, DESIGN.md §13).
+# Imported with `import <path>/sane_term.sb base <path>`: assumes the host already provides `imgui` (same Dear ImGui
+# version, with IMGUI_USE_WCHAR32) and libzcomms (`zc_core`, `zc_text`, `zc_fs`, `zc_os`, `zc_ui`).
+
+# Precompiled header: the SDK + CRT + STL most TUs pull through project headers.
+set sane_pch <windows.h> <atomic> <math.h> <stdio.h> <stdlib.h> <string.h>
+
+# Compile flags for all our code (baseline x86-64-v2, the Windows 11 24H2 floor), never propagated to a host.
+flags sane_flags
+    cflags /EHs-c- /GR- /clang:-march=x86-64-v2 /clang:-mtune=generic /utf-8 /Zc:__cplusplus /guard:cf /Brepro
+    defines _HAS_EXCEPTIONS=0 WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS
+    include src include
+
+# Hardening of our exes: CFG, CET shadow-stack compatible, static imports from System32 only, reproducible output.
+flags sane_exe_flags
+    ldflags /guard:cf /CETCOMPAT /DEPENDENTLOADFLAG:0x800 /Brepro
+
+flags sane_warnings
+    cflags /W4 -Wno-missing-field-initializers -Wno-unused-parameter
+
+# Core: everything that isn't UI (shared by the library, the exes and the tests).
+lib sane_core
+    src src/term/*.cpp src/pty/*.cpp src/shell/*.cpp src/config/*.cpp
+    use sane_flags sane_warnings
+    public use zc_core zc_text zc_fs zc_os
+    public syslibs advapi32 shell32 ole32
+    pch $(sane_pch)
+
+# The library hosts link (sane_term.h): the terminal UI. Only include/ is public.
+lib sane_term
+    src src/ui/*.cpp
+    public include include
+    public use sane_core zc_ui imgui
+    use sane_flags sane_warnings
+    public syslibs comdlg32 shell32 ole32
+    pch $(sane_pch) imgui.h
+
+# The elevated helper on its own (core only: no UI in the elevated process).
+exe sane-term-broker windows
+    src src/broker/main_broker.cpp src/broker/broker.rc
+    use sane_core sane_flags sane_warnings sane_exe_flags
+    ldflags /MANIFEST:NO
+    rcdeps src/app/app.manifest
