@@ -7,9 +7,9 @@
 // other way round.
 #include "ui/tabs.h"
 #include "ui/host.h"
-#include "core/pathcheck.h"
+#include "zc/pathsafe.h"
 #include "zc/str.h"
-#include "core/textclean.h"
+#include "zc/text.h"
 #include "zc/timer.h"
 #include <new>
 #include <stdio.h>

@@ -433,7 +433,7 @@ same-user code trying to borrow elevation through the GUI.
   first calls of `wWinMain` (before the broker branch); linked with `/DEPENDENTLOADFLAG:0x800`, `/guard:cf`,
   `/CETCOMPAT`, `/Brepro`; d3d11 / dwmapi / d3dcompiler_47 are delay-loaded (broker mode never loads them); ImGui's
   gamepad (xinput) support is off. A DLL planted next to the exe is not loaded (verified against v0.1.0, which did).
-- **Process lockdown** (`core/hardening.cpp`, GUI and broker): the process DACL denies the same user
+- **Process lockdown** (`zc/harden.h` (libzcomms), GUI and broker): the process DACL denies the same user
   `PROCESS_DUP_HANDLE`, `VM_READ` / `VM_WRITE` / `VM_OPERATION`, `CREATE_THREAD`, `WRITE_DAC`, `READ_CONTROL`
   (an `OWNER RIGHTS` ACE removes the owner's implicit rights; query / synchronize / terminate stay, so taskkill
   works); a TLS callback + start-up sweep lock every thread the same way (the token default DACL is left alone:
@@ -452,8 +452,8 @@ same-user code trying to borrow elevation through the GUI.
 - **Terminal output**: replies are numeric only (no title / OSC / DECRQSS echo); OSC 8 / 52 ignored; Ctrl+click
   opens only visible ASCII `http(s)` URLs and only on trusted input (§10.15); OSC 7 / 9;9
   accepted only as local drive or POSIX paths (OSC 7 host must be empty, `localhost` or this machine) and
-  re-validated by the GUI (`core/pathcheck`); titles are cleaned of C0 / C1 / bidi / format characters
-  (`core/textclean`) and a non-elevated tab can't claim `Administrator:`; output is fed in 1 KiB slices with the lock
+  re-validated by the GUI (`zc/pathsafe.h`); titles are cleaned of C0 / C1 / bidi / format characters
+  (`zc/text.h`) and a non-elevated tab can't claim `Administrator:`; output is fed in 1 KiB slices with the lock
   yielded every 4 ms, and REP / insert mode are linear, so hostile output can't freeze the window.
 - **Paste / copy**: one filter for all pastes keeps only TAB / CR / LF of the control characters (no ESC, ^C, C1);
   multi-line or > 5 KB pastes ask first (`WarnPaste`, "Don't ask again"); a single copied line loses its trailing

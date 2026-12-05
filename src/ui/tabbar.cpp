@@ -15,7 +15,7 @@
 #include "ui/theme.h"
 #include "ui/ui_draw.h"
 #include "zc/str.h"
-#include "core/textclean.h"
+#include "zc/text.h"
 #include "zc/timer.h"
 #include "imgui.h"
 #include "imgui_internal.h"

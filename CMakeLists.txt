@@ -64,7 +64,7 @@ endif()
 
 # Core: everything that isn't UI (shared by the library, the exes and the tests). One directory per area, picked up
 # by glob so parallel work on different areas never touches this file.
-set(ST_CORE_DIRS core term pty shell config)
+set(ST_CORE_DIRS term pty shell config)
 set(ST_CORE_GLOBS "")
 foreach(dir ${ST_CORE_DIRS})
     list(APPEND ST_CORE_GLOBS ${ST_DIR}/src/${dir}/*.cpp)
@@ -108,7 +108,7 @@ if(SANE_TERM_BUILD_APP)
     target_link_libraries(sane-term PRIVATE sane_term sane_flags sane_warnings sane_exe_flags
         d3d11 dxgi dwmapi windowscodecs)
     target_link_options(sane-term PRIVATE /MANIFEST:NO)
-    # GUI-only DLLs load on first use, after wWinMain restricted the DLL search (hardening.cpp): the --pty-broker mode
+    # GUI-only DLLs load on first use, after wWinMain restricted the DLL search (zc/harden.h): the --pty-broker mode
     # never loads them.
     target_link_options(sane-term PRIVATE /DELAYLOAD:d3d11.dll /DELAYLOAD:dwmapi.dll /DELAYLOAD:d3dcompiler_47.dll)
     target_link_libraries(sane-term PRIVATE delayimp)

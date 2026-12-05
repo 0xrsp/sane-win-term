@@ -55,7 +55,7 @@ sane-term.exe is a host of that library like any other (DESIGN.md §13). Archite
   `--tabs N`, `--fake-admin N`, `--look-active` work only with `SANE_TERM_DEV=1` in the environment (PowerShell:
   `$env:SANE_TERM_DEV=1`); without it they are ignored. User flags: `--ini none|<file>`, `--profile <id>
   [--admin] [--dir <path>]`, `--maximized`, `--theme`. Always pass `--ini none` (or a scratch file) in scripted runs
-  so the user's settings are never touched. `--type` never types into an admin tab. The process denies same-user debuggers / `Stop-Process` without `-Force` (hardening.cpp): to
+  so the user's settings are never touched. `--type` never types into an admin tab. The process denies same-user debuggers / `Stop-Process` without `-Force` (zc/harden.h): to
   stop a GUI you started, use the handle you got from starting it (`$p.Kill()`) or `taskkill /PID`.
 - Screenshots of the GUI for checking: capture only the app window (`--shot`, PrintWindow), never the whole screen.
   Never close a sane-term window the user has open — build with the other preset if the exe is locked.

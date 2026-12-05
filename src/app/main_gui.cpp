@@ -4,7 +4,7 @@
 // src/app/main_gui.cpp.
 #include "sane_term.h"
 #include "app/titlebar.h"
-#include "core/hardening.h"
+#include "zc/harden.h"
 #include "zc/str.h"
 #include "zc/timer.h"
 #include "ui/host.h"
