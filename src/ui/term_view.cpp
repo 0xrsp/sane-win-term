@@ -719,6 +719,14 @@ static bool handle_link(Tab* tab, const Grid& g, const Metrics& m, bool hovered)
     ReleaseSRWLockShared(&tab->lock);
     if (!v->link_hover) return false;
     ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+    // The exact URL a click opens: cells drawn in their background colour (or covered by the underline's own
+    // colour) can't hide part of it.
+    if (ImGui::BeginTooltip()) {
+        ImGui::PushTextWrapPos(ImGui::GetFontSize() * 40.0f);
+        ImGui::TextUnformatted(url);
+        ImGui::PopTextWrapPos();
+        ImGui::EndTooltip();
+    }
     if (!ImGui::IsMouseClicked(ImGuiMouseButton_Left)) return false;
     if (!app_last_input_trusted()) return true;     // another process clicking through us opens nothing
     wchar_t w[TERM_URL_MAX + 1];

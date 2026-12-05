@@ -81,12 +81,27 @@ TEST(test_term_link_long, "term: long URL runs are bounded") {
     for (u32 i = 0; i < 5000; ++i) feed(&t, "a");
     static char buf[TERM_URL_MAX + 1];
     TermPos a, b;
-    // From the start: cut at TERM_URL_MAX.
-    CHECK(term_url_at(&t, TermPos{ 0, 2 }, &a, &b, buf, sizeof(buf)) == TERM_URL_MAX);
+    // Longer than TERM_URL_MAX: no link (opening a cut-off prefix would open something other than what is shown).
+    CHECK(term_url_at(&t, TermPos{ 0, 2 }, &a, &b, buf, sizeof(buf)) == 0);
     // Far from the scheme: the scheme is out of reach, no URL (bounded work either way).
     CHECK(term_url_at(&t, TermPos{ 20, 0 }, &a, &b, buf, sizeof(buf)) == 0);
     // A too small buffer: nothing.
     char small[8];
     CHECK(term_url_at(&t, TermPos{ 0, 2 }, &a, &b, small, sizeof(small)) == 0);
     term_free(&t);
+
+    // Exactly TERM_URL_MAX is a link; one more (or a run that goes on past the scan, even if it ends in
+    // punctuation that would be trimmed) is not.
+    const u32 head = 13;    // "https://x.io/"
+    for (u32 extra = 0; extra < 3; ++extra) {
+        CHECK(term_init(&t, 200, 50, 100));
+        feed(&t, "https://x.io/");
+        for (u32 i = 0; i < TERM_URL_MAX - head; ++i) feed(&t, "a");
+        if (extra == 1) feed(&t, "b");
+        if (extra == 2) for (u32 i = 0; i < TERM_URL_MAX; ++i) feed(&t, ".");
+        feed(&t, " end");
+        const u32 n = term_url_at(&t, TermPos{ 0, 2 }, &a, &b, buf, sizeof(buf));
+        CHECKF(n == (extra == 0 ? TERM_URL_MAX : 0u), "extra %u: %u", extra, n);
+        term_free(&t);
+    }
 }

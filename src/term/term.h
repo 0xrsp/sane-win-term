@@ -195,7 +195,7 @@ void term_line_at(const Term* t, TermPos p, TermPos* a, TermPos* b);
 
 // ---- links (link.cpp) ------------------------------------------------------------------------------------
 
-constexpr u32 TERM_URL_MAX = 2048;      // longer URLs are cut here
+constexpr u32 TERM_URL_MAX = 2048;      // longer URLs are not links (never opened cut off)
 
 // The http:// / https:// URL shown around `p` (printable ASCII only, across wrapped lines, trailing punctuation and
 // unbalanced closing brackets dropped). Writes it NUL-terminated to `out` and its first / last cell to a / b;

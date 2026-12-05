@@ -102,9 +102,14 @@ u32 term_url_at(const Term* t, TermPos p, TermPos* a, TermPos* b, char* out, u32
     for (TermPos q = p; before < kRunMax && step(t, &q, false) && url_char_at(t, q); ++before) left = q;
     u32 n = 0;
     TermPos q = left;
+    bool cut = false;       // the run goes on past what was looked at
     for (;;) {
         run[n++] = url_char_at(t, q);
-        if (n > before + kRunMax || !step(t, &q, true) || !url_char_at(t, q)) break;
+        if (!step(t, &q, true) || !url_char_at(t, q)) break;
+        if (n > before + kRunMax) {
+            cut = true;
+            break;
+        }
     }
 
     // The last scheme starting at or before p, at a word start ("xhttp://" is not a URL).
@@ -113,8 +118,10 @@ u32 term_url_at(const Term* t, TermPos p, TermPos* a, TermPos* b, char* out, u32
         if (scheme_len(run + i, n - i) && (i == 0 || !is_alnum(run[i - 1]))) start = i;
     if (start == n) return 0;
     const u32 host = start + scheme_len(run + start, n - start);
-    u32 end = start + trim_end(run + start, n - start);
-    if (end - start > TERM_URL_MAX) end = start + TERM_URL_MAX;
+    // A URL longer than TERM_URL_MAX is no link: never open a cut-off prefix of what is shown.
+    if (cut) return 0;
+    const u32 end = start + trim_end(run + start, n - start);
+    if (end - start > TERM_URL_MAX) return 0;
     if (end <= host || !is_alnum(run[host]) || before >= end) return 0;     // needs a host; p inside the URL
 
     const u32 len = end - start;
