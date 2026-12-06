@@ -23,12 +23,14 @@ namespace {
 struct UpdateUi {
     void (*request_quit)();
     bool inited;
-    bool open_request;          // open the update modal on the next frame
+    bool open;                  // non-modal Software update window is visible
+    bool open_request;          // open (or raise) the update window on the next frame
+    bool focus_on_open;         // focus the update window on open (user-initiated)
     bool manual_check;          // user explicitly clicked "Check for updates"
     bool download_started;      // user clicked "Update"
     bool was_cancelled;         // user clicked "Cancel"
     u8 prev_state;              // last observed ExtupState
-    char prompted_tag[64];      // tag we already auto-opened the modal for this session
+    char prompted_tag[64];      // tag we already auto-opened the window for this session
     char notes_tag[64];         // tag currently cached in `notes`
     char notes[16384];
     char schedule_err[128];
@@ -36,7 +38,12 @@ struct UpdateUi {
 }  // namespace
 
 static UpdateUi s_up;
-static const char* const MODAL_ID = "Software Update##sane_update_modal";
+static const char* const WINDOW_ID = "Software update##sane_update";
+
+static void request_open(bool focus) {
+    s_up.open_request = true;
+    if (focus) s_up.focus_on_open = true;
+}
 
 // ---- formatting helpers --------------------------------------------------------------------------------
 
@@ -84,11 +91,11 @@ static void colored_wrapped(ImVec4 col, const char* text) {
 
 // ---- actions -------------------------------------------------------------------------------------------
 
-static void start_manual_check(bool open_modal) {
+static void start_manual_check(bool open_window) {
     ExtupStatus st = {};
     extup_status(&st);
     if (st.state == EXTUP_AVAILABLE || st.state == EXTUP_DOWNLOADING || st.state == EXTUP_READY) {
-        s_up.open_request = true;
+        request_open(true);
         app_wake();
         return;
     }
@@ -97,7 +104,7 @@ static void start_manual_check(bool open_modal) {
     s_up.was_cancelled = false;
     s_up.schedule_err[0] = 0;
     s_up.prompted_tag[0] = 0;
-    if (open_modal) s_up.open_request = true;
+    if (open_window) request_open(true);
     if (st.state != EXTUP_CHECKING && st.state != EXTUP_DISABLED) extup_check(EXTUP_CHECK_IGNORE_SKIP);
     app_wake();
 }
@@ -148,7 +155,7 @@ static void draw_settings_updates(f32 label_w) {
     row_indent(label_w);
     if (st.state == EXTUP_AVAILABLE) {
         if (ui_button_primary("View update\xE2\x80\xA6")) {
-            s_up.open_request = true;
+            request_open(true);
             app_wake();
         }
         ImGui::SameLine();
@@ -156,7 +163,7 @@ static void draw_settings_updates(f32 label_w) {
         ImGui::TextColored(g_pal.accent, "%s available", st.tag);
     } else if (st.state == EXTUP_DOWNLOADING) {
         if (ImGui::Button("Show progress\xE2\x80\xA6")) {
-            s_up.open_request = true;
+            request_open(true);
             app_wake();
         }
         ImGui::SameLine();
@@ -169,7 +176,7 @@ static void draw_settings_updates(f32 label_w) {
         }
     } else if (st.state == EXTUP_READY) {
         if (ui_button_primary("Restart to update\xE2\x80\xA6")) {
-            s_up.open_request = true;
+            request_open(true);
             app_wake();
         }
         ImGui::SameLine();
@@ -395,6 +402,7 @@ static void draw_other(const ExtupStatus& st, f32 width, f32 fs, bool* close) {
         ImGui::SetCursorPosX(ImGui::GetCursorStartPos().x + width - bw);
         if (ImGui::Button("Cancel", ImVec2(bw, 0.0f))) {
             s_up.was_cancelled = true;
+            s_up.manual_check = false;
             extup_cancel();
             *close = true;
         }
@@ -462,50 +470,60 @@ void update_ui_draw() {
             const bool skipped_now = g_config.skip_update_tag[0] && strcmp(g_config.skip_update_tag, st.tag) == 0;
             if (s_up.manual_check || (!skipped_now && strcmp(s_up.prompted_tag, st.tag) != 0)) {
                 str_copy(s_up.prompted_tag, sizeof(s_up.prompted_tag), st.tag);
-                s_up.open_request = true;
+                request_open(s_up.manual_check);
             }
         } else if (st.state == EXTUP_READY) {
-            if (s_up.download_started || prev == EXTUP_DOWNLOADING) s_up.open_request = true;
+            if (s_up.download_started || prev == EXTUP_DOWNLOADING) request_open(false);
         } else if (st.state == EXTUP_ERROR) {
-            if (!s_up.was_cancelled && s_up.download_started) s_up.open_request = true;
+            if (!s_up.was_cancelled && s_up.download_started) request_open(false);
         }
     }
 
+    bool focus_now = false;
     if (s_up.open_request) {
         s_up.open_request = false;
-        ImGui::OpenPopup(MODAL_ID);
+        s_up.open = true;
+        focus_now = s_up.focus_on_open;
+        s_up.focus_on_open = false;
     }
+    if (!s_up.open) return;
 
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.28f),
                             ImGuiCond_Appearing, ImVec2(0.5f, 0.0f));
+    if (focus_now) ImGui::SetNextWindowFocus();
+    ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
+                             ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoDocking;
+    if (!focus_now) flags |= ImGuiWindowFlags_NoFocusOnAppearing;
+
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(ui_px(20.0f), ui_px(16.0f)));
-    const bool shown = ImGui::BeginPopupModal(MODAL_ID, nullptr,
-                                              ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
-                                                  ImGuiWindowFlags_NoTitleBar);
+    const bool shown = ImGui::Begin(WINDOW_ID, nullptr, flags);
     ImGui::PopStyleVar();
-    if (!shown) return;
+    if (shown) {
+        const f32 fs = ImGui::GetFontSize();
+        const f32 width = fminf(floorf(fs * 30.0f), fmaxf(ui_px(240.0f), vp->WorkSize.x - ui_px(48.0f)));
+        bool close = ui_dialog_header(modal_title(st.state), width);
 
-    const f32 fs = ImGui::GetFontSize();
-    const f32 width = fminf(floorf(fs * 30.0f), fmaxf(ui_px(240.0f), vp->WorkSize.x - ui_px(48.0f)));
-    bool close = ui_dialog_header(modal_title(st.state), width);
+        ImGui::PushStyleVarY(ImGuiStyleVar_ItemSpacing, ui_px(8.0f));
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
+        switch (st.state) {
+            case EXTUP_AVAILABLE: draw_available(st, width, fs, &close); break;
+            case EXTUP_DOWNLOADING: draw_downloading(st, width, fs, &close); break;
+            case EXTUP_READY: draw_ready(st, width, fs, &close); break;
+            default: draw_other(st, width, fs, &close); break;
+        }
+        ImGui::PopTextWrapPos();
+        ImGui::PopStyleVar();
 
-    ImGui::PushStyleVarY(ImGuiStyleVar_ItemSpacing, ui_px(8.0f));
-    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
-    switch (st.state) {
-        case EXTUP_AVAILABLE: draw_available(st, width, fs, &close); break;
-        case EXTUP_DOWNLOADING: draw_downloading(st, width, fs, &close); break;
-        case EXTUP_READY: draw_ready(st, width, fs, &close); break;
-        default: draw_other(st, width, fs, &close); break;
+        if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+            close = true;
+        }
+        if (close) {
+            s_up.open = false;
+            s_up.manual_check = false;
+        }
     }
-    ImGui::PopTextWrapPos();
-    ImGui::PopStyleVar();
-
-    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
-        close = true;
-    }
-    if (close) ImGui::CloseCurrentPopup();
-    ImGui::EndPopup();
+    ImGui::End();
 }
 
 }  // namespace sane

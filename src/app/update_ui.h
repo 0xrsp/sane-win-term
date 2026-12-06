@@ -14,7 +14,7 @@ bool update_ui_init(void (*request_quit)());
 void update_ui_on_start(bool scripted);
 
 // Every frame, after draw_windows() and before titlebar_end_frame() / end_frame(): polls extup_status and draws the
-// update modal when open.
+// update window when open.
 void update_ui_draw();
 
 // Very last call in gui_main, after shutting down tabs, windows, D3D11 and COM: applies any scheduled update and

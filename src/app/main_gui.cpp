@@ -591,7 +591,6 @@ static int gui_main(HINSTANCE inst) {
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
         gfx_present(&s_gfx);
         update_title();
-    update_ui_on_start(s_dev.scripted);
         if (s_dev.shot_at != 0.0 && timer_now() >= s_dev.shot_at) {
             capture_window_png(s_hwnd, s_dev.shot_path);
             s_dev.shot_at = 0.0;
